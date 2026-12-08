@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project Portal | Inspire</title>
+  <meta name="robots" content="noindex">
+  <!--
+    trustinspire.com/projects forwards to the separately hosted project portal.
+    PORTAL ADDRESS: it appears twice below (meta refresh and the link). When
+    projects.trustinspire.com is live, change both to https://projects.trustinspire.com/
+  -->
+  <meta http-equiv="refresh" content="0; url=https://inspire-london-project-portal.mintyaria1.chatgpt.site/">
+  <meta name="theme-color" content="#231f20">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=IBM+Plex+Mono:wght@400&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="../assets/css/styles.css?v=6">
+  <style>
+    .handoff {
+      min-height: calc(100svh - var(--header-h));
+      display: grid;
+      align-content: center;
+      gap: 18px;
+      color: var(--on-dark);
+      padding-block: 48px;
+    }
+    .handoff p { color: var(--on-dark-2); max-width: 34em; }
+    .handoff .text-link { margin-top: 8px; color: var(--on-dark); }
+  </style>
+  <script>
+    // Same address as the link below; replace() keeps this page out of the back-button history.
+    document.addEventListener('DOMContentLoaded', function () {
+      location.replace(document.getElementById('portal-link').href);
+    });
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="wordmark" href="../"><img src="../assets/images/inspire-logo.svg" alt="Inspire home" width="315" height="59"></a>
+    </div>
+  </header>
+
+  <main class="wrap handoff">
+    <h1 class="h2">Project portal</h1>
+    <p>Taking you to the Inspire project portal, where clients sign in to see their project documents.</p>
+    <a class="text-link" id="portal-link" href="https://inspire-london-project-portal.mintyaria1.chatgpt.site/">Open the project portal <span class="rule-arrow" aria-hidden="true"></span></a>
+  </main>
+</body>
+</html>
