@@ -6,6 +6,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
 
 const SCOPES = 'account_info.read files.metadata.read files.content.read sharing.read';
 const appKey = (process.argv[2] || '').trim();
@@ -48,14 +49,26 @@ console.log(`\n   Connected. Granted: ${data.scope}`);
 
 console.log('\n3. Saving the connection to Cloudflare...\n');
 const putSecret = (name, value) => new Promise((resolve) => {
-  const child = spawn('npx', ['wrangler', 'secret', 'put', name], {
-    stdio: ['pipe', 'inherit', 'inherit'], shell: process.platform === 'win32',
+  // Run the repo's own wrangler with this same Node, so it works even if npx isn't on PATH.
+  const wrangler = new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url);
+  const child = spawn(process.execPath, [fileURLToPath(wrangler), 'secret', 'put', name], {
+    stdio: ['pipe', 'inherit', 'inherit'],
   });
   child.stdin.end(value);
   child.on('exit', (status) => resolve(status === 0));
 });
 // Token first: the portal only switches Dropbox on once both are present.
 const ok = (await putSecret('DROPBOX_REFRESH_TOKEN', data.refresh_token)) && (await putSecret('DROPBOX_APP_KEY', appKey));
-if (ok) console.log('\nDone. Open trustinspire.com/projects/admin: it should say "Dropbox connected".');
-else console.error('\nSaving to Cloudflare failed. Check `npx wrangler whoami`, then run this script again.');
-process.exit(ok ? 0 : 1);
+if (ok) {
+  console.log('\nDone. Open trustinspire.com/projects/admin: it should say "Dropbox connected".');
+  process.exit(0);
+}
+// Fallback when wrangler can't use the Cloudflare login from this shell: park the token in the
+// git-ignored .wrangler folder for `wrangler secret put` from a shell where it works, then delete it.
+const { mkdirSync, writeFileSync } = await import('node:fs');
+const dir = fileURLToPath(new URL('../.wrangler/', import.meta.url));
+mkdirSync(dir, { recursive: true });
+writeFileSync(`${dir}dropbox-pending.json`, JSON.stringify({ DROPBOX_REFRESH_TOKEN: data.refresh_token, DROPBOX_APP_KEY: appKey }), { mode: 0o600 });
+console.error('\nCloudflare refused this shell, so the connection was saved to .wrangler/dropbox-pending.json (git-ignored).');
+console.error('Finish with: npx wrangler secret bulk .wrangler/dropbox-pending.json  then delete that file.');
+process.exit(2);
