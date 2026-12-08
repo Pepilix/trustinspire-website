@@ -15,17 +15,18 @@
     "run_worker_first": ["/projects", "/projects/*"]
   },
   "kv_namespaces": [
-    // Create with: npx wrangler kv namespace create PORTAL  — then paste the id here.
-    { "binding": "PORTAL", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }
+    // Created with: npx wrangler kv namespace create PORTAL. The id is not a secret.
+    { "binding": "PORTAL", "id": "6cb8635452c54f548626a2a9465b3fad" }
   ],
   "vars": {
     // Cloudflare Access (Zero Trust) protecting /projects/admin.
-    "ACCESS_TEAM_DOMAIN": "REPLACE.cloudflareaccess.com",
-    "ACCESS_AUD": "REPLACE_WITH_ACCESS_APPLICATION_AUD"
+    "ACCESS_TEAM_DOMAIN": "green-union-cfb6.cloudflareaccess.com",
+    "ACCESS_AUD": "c36b4addc4c55845f82cae0124d660275433994e3efc0a11e816df57db5a5d2c"
   },
   "routes": [
     { "pattern": "trustinspire.com", "custom_domain": true },
     { "pattern": "www.trustinspire.com", "custom_domain": true }
   ],
+  "workers_dev": true,
   "observability": { "enabled": true }
 }
