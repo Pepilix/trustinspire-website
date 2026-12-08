@@ -23,7 +23,7 @@ function page({ title, body, bodyClass = '', scripts = [] }) {
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="${FONTS}">
   <link rel="stylesheet" href="/assets/css/styles.css?v=6">
-  <link rel="stylesheet" href="/assets/css/portal.css?v=3">
+  <link rel="stylesheet" href="/assets/css/portal.css?v=5">
 </head>
 <body class="portal ${bodyClass}">
 ${body}
@@ -52,7 +52,7 @@ export function loginPage({ error = '', locked = false } = {}) {
   return page({
     title: 'Project Portal | Inspire',
     bodyClass: 'portal--login',
-    scripts: ['/assets/js/portal.js?v=2'],
+    scripts: ['/assets/js/portal.js?v=4'],
     body: `${header(`<a class="portal-headlink" href="/">Inspire Group</a>`)}
 <main class="wrap portal-login" id="main">
   <div class="login-panel">
@@ -87,23 +87,27 @@ function fileSize(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
-function fileRow(slug, f, now) {
+const RECENT_MAX = 6;
+
+function fileRow(slug, f, now, { showFolder = false } = {}) {
   const ext = f.name.includes('.') ? f.name.split('.').pop().toUpperCase().slice(0, 4) : 'FILE';
   const title = f.name.includes('.') ? f.name.slice(0, f.name.lastIndexOf('.')) : f.name;
   const modified = new Date(f.modified);
   const isNew = now - modified.getTime() < NEW_DAYS * 864e5;
+  const where = showFolder && f.folder ? `${f.folder} · ` : '';
   return `<li class="file" data-search="${e(`${f.folder} ${f.name}`.toLowerCase())}">
-        <a class="file-link" href="/projects/${e(slug)}/files/${e(f.id)}">
-          <span class="file-type" aria-hidden="true">${e(ext)}</span>
-          <span class="file-text">
-            <span class="file-name">${e(title)}</span>
-            <span class="file-meta"><span class="visually-hidden">${e(ext)}, </span>Updated ${e(dateFmt.format(modified))} · ${e(fileSize(f.size))}</span>
-          </span>
-          ${isNew ? '<span class="file-new">New</span>' : ''}
-        </a>
-      </li>`;
+          <a class="file-link" href="/projects/${e(slug)}/files/${e(f.id)}">
+            <span class="file-type" aria-hidden="true">${e(ext)}</span>
+            <span class="file-text">
+              <span class="file-name">${e(title)}</span>
+              <span class="file-meta"><span class="visually-hidden">${e(ext)}, </span>${e(where)}${e(dateFmt.format(modified))} · ${e(fileSize(f.size))}</span>
+            </span>
+            ${isNew ? '<span class="file-new">New</span>' : ''}
+          </a>
+        </li>`;
 }
 
+// Top-level subfolders become sections with their own menu entry; deeper folders become sub-headings.
 function fileBrowser(project, result) {
   if (result.error) {
     return `<p class="docs-empty">The documents couldn't be loaded just now. Refresh the page to try again.</p>`;
@@ -111,22 +115,57 @@ function fileBrowser(project, result) {
   if (!result.files.length) return `<p class="docs-empty">Documents will appear here as your project team adds them.</p>`;
 
   const now = Date.now();
-  const groups = new Map();
+  const sections = new Map(); // name -> Map(subfolder -> files)
   for (const f of result.files) {
-    if (!groups.has(f.folder)) groups.set(f.folder, []);
-    groups.get(f.folder).push(f);
+    const [top, ...rest] = f.folder ? f.folder.split(' / ') : [''];
+    const name = top || 'General';
+    if (!sections.has(name)) sections.set(name, new Map());
+    const sub = rest.join(' / ');
+    const groups = sections.get(name);
+    if (!groups.has(sub)) groups.set(sub, []);
+    groups.get(sub).push(f);
   }
-  return `<div class="doc-search-wrap" hidden>
-      <label class="visually-hidden" for="doc-search">Search documents</label>
-      <input class="doc-search" id="doc-search" type="search" placeholder="Search ${result.files.length} documents" autocomplete="off">
-    </div>
-    ${[...groups].map(([folder, files]) => `<div class="file-group" data-group>
-      ${folder ? `<h3 class="file-group-title">${e(folder)}</h3>` : ''}
-      <ul class="file-list" role="list">
-      ${files.map((f) => fileRow(project.slug, f, now)).join('\n      ')}
+  // Loose files in the project folder itself come first.
+  const ordered = [...sections].sort(([a], [b]) => (a === 'General' ? -1 : b === 'General' ? 1 : 0));
+  const recent = [...result.files]
+    .filter((f) => now - new Date(f.modified).getTime() < NEW_DAYS * 864e5)
+    .sort((a, b) => b.modified.localeCompare(a.modified))
+    .slice(0, RECENT_MAX);
+  const sectionId = (i) => `docs-s${i}`;
+  const count = (groups) => [...groups.values()].reduce((n, list) => n + list.length, 0);
+
+  const nav = `<nav class="file-nav" aria-label="Document folders" hidden>
+      <ul role="list">
+        <li><a class="file-nav-item" href="#docs-all" data-show="" aria-current="true">All documents <span class="file-nav-count">${result.files.length}</span></a></li>
+        ${ordered.map(([name, groups], i) => `<li><a class="file-nav-item" href="#${sectionId(i)}" data-show="${sectionId(i)}">${e(name)} <span class="file-nav-count">${count(groups)}</span></a></li>`).join('\n        ')}
       </ul>
-    </div>`).join('\n    ')}
-    <p class="docs-empty docs-nomatch" hidden role="status">No documents match that search.</p>`;
+    </nav>`;
+
+  return `<div class="files" id="docs-all">
+    ${nav}
+    <div class="files-main">
+      <div class="doc-search-wrap" hidden>
+        <label class="visually-hidden" for="doc-search">Search documents</label>
+        <input class="doc-search" id="doc-search" type="search" placeholder="Search ${result.files.length} documents" autocomplete="off">
+      </div>
+      ${recent.length ? `<section class="file-section file-section--recent" data-recent aria-labelledby="docs-recent">
+        <h3 class="file-section-title" id="docs-recent">Recently updated</h3>
+        <ul class="file-list" role="list">
+        ${recent.map((f) => fileRow(project.slug, f, now, { showFolder: true })).join('\n        ')}
+        </ul>
+      </section>` : ''}
+      ${ordered.map(([name, groups], i) => `<section class="file-section" id="${sectionId(i)}" data-section aria-labelledby="${sectionId(i)}-t">
+        <h3 class="file-section-title" id="${sectionId(i)}-t">${e(name)} <span class="file-section-count">${count(groups)}</span></h3>
+        ${[...groups].map(([sub, files]) => `<div class="file-group" data-group>
+          ${sub ? `<h4 class="file-group-title">${e(sub)}</h4>` : ''}
+          <ul class="file-list" role="list">
+          ${files.map((f) => fileRow(project.slug, f, now)).join('\n          ')}
+          </ul>
+        </div>`).join('\n        ')}
+      </section>`).join('\n      ')}
+      <p class="docs-empty docs-nomatch" hidden role="status">No documents match that search.</p>
+    </div>
+  </div>`;
 }
 
 export function projectPage(project, files = null) {
@@ -137,7 +176,7 @@ export function projectPage(project, files = null) {
   return page({
     title: `${project.name} | Inspire Project Portal`,
     bodyClass: 'portal--project',
-    scripts: ['/assets/js/portal.js?v=2'],
+    scripts: ['/assets/js/portal.js?v=4'],
     body: `${header(`<form method="post" action="/projects/${e(project.slug)}/logout"><button class="portal-headlink" type="submit">Log out</button></form>`)}
 <main id="main">
   <section class="project-hero${project.hasPhoto ? '' : ' project-hero--plain'}">
