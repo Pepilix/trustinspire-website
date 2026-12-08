@@ -1,0 +1,17 @@
+# Files in the repo that must never be served as public static assets.
+src/
+projects/
+wrangler.jsonc
+README-portal.md
+.git
+.gitignore
+.assetsignore
+.claude
+.wrangler
+node_modules
+.dev.vars
+.dev.vars.*
+CNAME
+.nojekyll
+package.json
+package-lock.json

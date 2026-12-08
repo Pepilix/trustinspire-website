@@ -1,2 +1,6 @@
 # Local preview server only; not part of the site
 .claude/
+.dev.vars
+.dev.vars.*
+.wrangler/
+node_modules/
