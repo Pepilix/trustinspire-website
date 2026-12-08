@@ -8,7 +8,8 @@ Private, password-protected pages for individual client projects (e.g. 82 Cavend
 - `/projects` is handled by the Worker in [`src/`](src/):
   - `GET /projects` shows the login page. There is **no list of projects**, anywhere public.
   - A visitor enters a project password. The Worker finds the one project that password belongs to, checks it with PBKDF2, and sets a signed, HttpOnly session cookie scoped to that project's path only.
-  - `/projects/<slug>` shows the project (photo, name, Dropbox document links, "Visit the Inspire Group"). Without a valid session it shows the same login page, so guessing addresses reveals nothing.
+  - `/projects/<slug>` shows the project (photo, name, its documents, "Visit the Inspire Group"). Without a valid session it shows the same login page, so guessing addresses reveals nothing.
+  - **Documents come straight from Dropbox.** Each project points at one Dropbox folder. The portal lists everything in it (subfolders become headings, files changed in the last 14 days are marked *New*, with a search box) and streams each file through `/projects/<slug>/files/<id>` only to visitors signed in to that project. No Dropbox shared links are created, and a file outside the project's folder is refused even if its id is guessed. The connection is read-only.
   - "Sign out" clears the cookie. Resetting a project's password signs everyone out of that project.
   - Failed logins are limited to 10 per IP address per 15 minutes.
 - **Nothing private is in the repository.** Project names, Dropbox links, photos and password hashes live in Cloudflare KV (namespace `PORTAL`). Passwords themselves are never stored, only salted hashes.
@@ -17,10 +18,21 @@ Private, password-protected pages for individual client projects (e.g. 82 Cavend
 ## Adding a project (day to day)
 
 1. Go to **trustinspire.com/projects/admin** and sign in with your approved email.
-2. **New project** → name (e.g. *82 Cavendish Street*), location, a photo, and the Dropbox links you want to show (scope of works, floorplans, elevations, cable schedules, technical guides, handover). Leave any you don't have blank; they're hidden.
-3. Save. The next screen shows the **password once** and a **QR code** for the project's address. Copy the password, print the QR code for site. If the password is lost, use *Reset password* on the project (this signs out everyone using the old one).
+2. In Dropbox, make a folder for what the client and site team should see, e.g. `Projects/82 Cavendish Street/Client portal`, with subfolders such as *Scope of works*, *Floorplans*, *Elevations*, *Cable schedules*, *Technical guides*, *Handover*. Keep pricing, correspondence and anything internal **outside** it: everything inside is visible to anyone with the project password.
+3. **New project** → name, location, a photo, and the **Dropbox folder** (paste its path, or a Dropbox link to the folder). The extra-links boxes are optional, for anything that lives elsewhere.
+4. Save. The next screen shows the **password once** and a **QR code** for the project's address. Copy the password, print the QR code for site. If the password is lost, use *Reset password* on the project (this signs out everyone using the old one).
 
-Dropbox note: anyone who is sent a Dropbox shared link can open it, portal or not. For sensitive folders, set the link to *password-protected* or *expiry date* in Dropbox (Professional/Business plans), or restrict it to *team members only*.
+From then on, the team just saves into the Dropbox folder as normal; the portal shows new and updated files within a minute.
+
+## Connecting Dropbox (once)
+
+1. Go to **dropbox.com/developers/apps → Create app**: *Scoped access*, *Full Dropbox*, name e.g. `Inspire Project Portal`. Use the Dropbox account (or Business team member) that can see the project folders.
+2. On the app's **Permissions** tab tick `files.metadata.read`, `files.content.read` and `sharing.read`, then **Submit**. Nothing with "write".
+3. On the **Settings** tab copy the **App key** (not the secret; it isn't needed).
+4. From this repo folder run `node scripts/connect-dropbox.mjs <App key>`. Dropbox opens; click **Allow**, paste the code back into the terminal. The script stores the connection in Cloudflare as secrets (`DROPBOX_REFRESH_TOKEN`, `DROPBOX_APP_KEY`); it is never printed or saved in a file.
+5. Open `/projects/admin`: it should say **Dropbox connected**.
+
+To disconnect: Dropbox → Settings → Connected apps → remove the app. To reconnect, run the script again.
 
 ## One-off setup (about 30 minutes)
 
@@ -57,6 +69,8 @@ Then `npm install` once, `npm run dev`, and open http://localhost:8787/projects/
 | `src/lib.js` | Password hashing, session signing, KV records, the document list |
 | `src/views.js` | HTML for the login, project, and admin pages |
 | `src/access.js` | Verifies the Cloudflare Access token for admin |
+| `src/dropbox.js` | Read-only Dropbox connection: list a project's folder, stream its files |
+| `scripts/connect-dropbox.mjs` | One-off Dropbox sign-in that stores the connection in Cloudflare |
 | `assets/css/portal.css` | Portal styles (built on the site's `styles.css`) |
 | `assets/js/portal.js`, `portal-admin.js` | Show/hide password; photo resize, copy and QR code in admin |
 | `wrangler.jsonc`, `.assetsignore` | Cloudflare config; which files are never served |

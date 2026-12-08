@@ -23,7 +23,7 @@ function page({ title, body, bodyClass = '', scripts = [] }) {
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="${FONTS}">
   <link rel="stylesheet" href="/assets/css/styles.css?v=6">
-  <link rel="stylesheet" href="/assets/css/portal.css?v=1">
+  <link rel="stylesheet" href="/assets/css/portal.css?v=3">
 </head>
 <body class="portal ${bodyClass}">
 ${body}
@@ -52,7 +52,7 @@ export function loginPage({ error = '', locked = false } = {}) {
   return page({
     title: 'Project Portal | Inspire',
     bodyClass: 'portal--login',
-    scripts: ['/assets/js/portal.js?v=1'],
+    scripts: ['/assets/js/portal.js?v=2'],
     body: `${header(`<a class="portal-headlink" href="/">Inspire Group</a>`)}
 <main class="wrap portal-login" id="main">
   <div class="login-panel">
@@ -79,7 +79,57 @@ export function loginPage({ error = '', locked = false } = {}) {
 
 // --- Project ----------------------------------------------------------------
 
-export function projectPage(project) {
+const NEW_DAYS = 14;
+const dateFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/London' });
+
+function fileSize(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+}
+
+function fileRow(slug, f, now) {
+  const ext = f.name.includes('.') ? f.name.split('.').pop().toUpperCase().slice(0, 4) : 'FILE';
+  const title = f.name.includes('.') ? f.name.slice(0, f.name.lastIndexOf('.')) : f.name;
+  const modified = new Date(f.modified);
+  const isNew = now - modified.getTime() < NEW_DAYS * 864e5;
+  return `<li class="file" data-search="${e(`${f.folder} ${f.name}`.toLowerCase())}">
+        <a class="file-link" href="/projects/${e(slug)}/files/${e(f.id)}">
+          <span class="file-type" aria-hidden="true">${e(ext)}</span>
+          <span class="file-text">
+            <span class="file-name">${e(title)}</span>
+            <span class="file-meta"><span class="visually-hidden">${e(ext)}, </span>Updated ${e(dateFmt.format(modified))} · ${e(fileSize(f.size))}</span>
+          </span>
+          ${isNew ? '<span class="file-new">New</span>' : ''}
+        </a>
+      </li>`;
+}
+
+function fileBrowser(project, result) {
+  if (result.error) {
+    return `<p class="docs-empty">The documents couldn't be loaded just now. Refresh the page to try again.</p>`;
+  }
+  if (!result.files.length) return `<p class="docs-empty">Documents will appear here as your project team adds them.</p>`;
+
+  const now = Date.now();
+  const groups = new Map();
+  for (const f of result.files) {
+    if (!groups.has(f.folder)) groups.set(f.folder, []);
+    groups.get(f.folder).push(f);
+  }
+  return `<div class="doc-search-wrap" hidden>
+      <label class="visually-hidden" for="doc-search">Search documents</label>
+      <input class="doc-search" id="doc-search" type="search" placeholder="Search ${result.files.length} documents" autocomplete="off">
+    </div>
+    ${[...groups].map(([folder, files]) => `<div class="file-group" data-group>
+      ${folder ? `<h3 class="file-group-title">${e(folder)}</h3>` : ''}
+      <ul class="file-list" role="list">
+      ${files.map((f) => fileRow(project.slug, f, now)).join('\n      ')}
+      </ul>
+    </div>`).join('\n    ')}
+    <p class="docs-empty docs-nomatch" hidden role="status">No documents match that search.</p>`;
+}
+
+export function projectPage(project, files = null) {
   const docs = DOCUMENTS.filter(([key]) => project.links?.[key]);
   const photo = project.hasPhoto
     ? `<img src="/projects/${e(project.slug)}/photo?v=${e(project.photoVersion || 1)}" alt="" width="1600" height="1000">`
@@ -87,6 +137,7 @@ export function projectPage(project) {
   return page({
     title: `${project.name} | Inspire Project Portal`,
     bodyClass: 'portal--project',
+    scripts: ['/assets/js/portal.js?v=2'],
     body: `${header(`<form method="post" action="/projects/${e(project.slug)}/logout"><button class="portal-headlink" type="submit">Log out</button></form>`)}
 <main id="main">
   <section class="project-hero${project.hasPhoto ? '' : ' project-hero--plain'}">
@@ -99,8 +150,13 @@ export function projectPage(project) {
     </div>
   </section>
 
-  <section class="wrap project-docs" aria-labelledby="docs-title">
+  ${files ? `<section class="wrap project-docs" aria-labelledby="docs-title">
     <h2 class="docs-title" id="docs-title">Project documents</h2>
+    ${fileBrowser(project, files)}
+  </section>` : ''}
+
+  ${files && !docs.length ? '' : `<section class="wrap project-docs" aria-labelledby="links-title">
+    <h2 class="docs-title" id="links-title">${files ? 'Links' : 'Project documents'}</h2>
     ${docs.length ? `<ul class="doc-list" role="list">
       ${docs.map(([key, label], i) => `<li>
         <a class="doc-link" href="${e(project.links[key])}" target="_blank" rel="noopener noreferrer">
@@ -110,7 +166,7 @@ export function projectPage(project) {
         </a>
       </li>`).join('\n      ')}
     </ul>` : `<p class="docs-empty">Documents will appear here as your project team adds them.</p>`}
-  </section>
+  </section>`}
 
   <section class="wrap project-foot">
     ${visitButton}
@@ -136,7 +192,12 @@ ${inner}
   });
 }
 
-export function adminList(projects, origin) {
+export function adminList(projects, origin, dropbox = { connected: false }) {
+  const status = dropbox.connected
+    ? `<p class="admin-meta admin-status admin-status--ok">Dropbox connected: ${e(dropbox.account)}</p>`
+    : `<p class="admin-meta admin-status">${dropbox.broken
+      ? 'Dropbox is set up but not responding. If this persists, reconnect it (README-portal.md).'
+      : 'Dropbox is not connected yet, so projects can only use links. See README-portal.md.'}</p>`;
   const rows = projects.map((p) => `<li class="admin-row">
       <div>
         <p class="admin-name">${e(p.name)}</p>
@@ -148,6 +209,7 @@ export function adminList(projects, origin) {
   <h1 class="portal-title">Projects</h1>
   <a class="portal-btn portal-btn--primary" href="/projects/admin/new">Add a project</a>
 </div>
+${status}
 ${projects.length ? `<ul class="admin-list" role="list">${rows}</ul>` : '<p class="admin-empty">No projects yet.</p>'}`);
 }
 
@@ -182,8 +244,13 @@ ${error ? `<p class="form-error" role="alert">${e(error)}</p>` : ''}
     <label for="photo">Project photograph <span class="field-hint">${p.hasPhoto ? 'a photo is set; choose a file to replace it' : 'JPEG, PNG or WebP'}</span></label>
     <input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp">
   </div>
+  <div class="field">
+    <label for="dropbox_folder">Dropbox folder <span class="field-hint">everything in it, including subfolders, is shown to anyone with this project's password</span></label>
+    <input id="dropbox_folder" name="dropbox_folder" maxlength="500" value="${e(p.dropbox?.path || '')}" placeholder="/Projects/82 Cavendish Street/Client portal">
+    <p class="field-note">Paste the folder's path or a Dropbox link to it. Use a folder made for the portal, and keep anything internal (pricing, correspondence) outside it. Subfolders become headings.</p>
+  </div>
   <fieldset class="field-group">
-    <legend>Document folders <span class="field-hint">leave any blank to hide that button</span></legend>
+    <legend>Extra links <span class="field-hint">optional; leave any blank to hide that button</span></legend>
     ${linkFields(p)}
   </fieldset>
   <button class="portal-btn portal-btn--primary" type="submit">${isNew ? 'Create project and password' : 'Save changes'}</button>

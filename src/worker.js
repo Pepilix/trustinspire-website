@@ -6,6 +6,7 @@ import {
   DOCUMENTS, SLUG_RE,
 } from './lib.js';
 import { isAdmin } from './access.js';
+import { dropboxConfigured, listFiles, openFile, resolveFolder, accountName, DropboxError } from './dropbox.js';
 import { loginPage, projectPage, adminList, adminForm, adminPassword, adminDenied } from './views.js';
 
 const MAX_FAILED_LOGINS = 10; // per connection, per 15 minutes
@@ -47,6 +48,16 @@ export default {
     }
     const headers = new Headers(response.headers);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+    // Project files come from Dropbox: never let one run as a page on this site.
+    // PDFs keep the browser's built-in viewer; everything else is sandboxed.
+    const fileKind = headers.get('X-Portal-File');
+    if (fileKind) {
+      headers.delete('X-Portal-File');
+      headers.set('Content-Security-Policy', fileKind === 'pdf'
+        ? "default-src 'none'; frame-ancestors 'self'"
+        : "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'");
+      headers.set('X-Frame-Options', 'SAMEORIGIN');
+    }
     if (!headers.has('Cache-Control')) headers.set('Cache-Control', 'no-store');
     return new Response(response.body, { status: response.status, headers });
   },
@@ -78,13 +89,19 @@ async function portal(request, env, url, path) {
   if (parts[0] === 'admin') return admin(request, env, url, parts.slice(1));
 
   const slug = parts[0];
-  if (!SLUG_RE.test(slug) || parts.length > 2) return html(loginPage(), 404);
+  const isFile = parts[1] === 'files' && parts.length === 3;
+  if (!SLUG_RE.test(slug) || (parts.length > 2 && !isFile)) return html(loginPage(), 404);
   const project = await getProject(env, slug);
   const signedIn = project ? await readSession(env, request, project) : false;
 
   if (parts.length === 1 && (method === 'GET' || method === 'HEAD')) {
     // Signed out, wrong project or no such project: the same login page, so addresses reveal nothing.
-    return html(signedIn ? projectPage(project) : loginPage());
+    if (!signedIn) return html(loginPage());
+    return html(projectPage(project, await projectFiles(env, project)));
+  }
+  if (isFile && (method === 'GET' || method === 'HEAD')) {
+    if (!signedIn || !project.dropbox) return new Response('Not found', { status: 404 });
+    return serveFile(env, project, parts[2], request);
   }
   if (parts[1] === 'photo' && method === 'GET') {
     if (!signedIn || !project.hasPhoto) return new Response('Not found', { status: 404 });
@@ -98,6 +115,56 @@ async function portal(request, env, url, path) {
     return redirect('/projects', { 'Set-Cookie': sessionCookie(slug, '', 0) });
   }
   return html(loginPage(), 404);
+}
+
+// --- Project files (Dropbox) -------------------------------------------------
+
+// { files } when the folder was read, { error } when Dropbox couldn't be reached, null when not set up.
+async function projectFiles(env, project) {
+  if (!project.dropbox || !dropboxConfigured(env)) return null;
+  try {
+    return { files: await listFiles(env, project.dropbox.id) };
+  } catch (err) {
+    console.error('Dropbox list failed', err.status, err.summary || err);
+    return { error: true };
+  }
+}
+
+const FILE_TYPES = {
+  pdf: ['application/pdf', 'pdf'],
+  jpg: ['image/jpeg', 'image'], jpeg: ['image/jpeg', 'image'], png: ['image/png', 'image'],
+  webp: ['image/webp', 'image'], gif: ['image/gif', 'image'], heic: ['image/heic', 'download'],
+  txt: ['text/plain; charset=utf-8', 'text'],
+};
+const FILE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/; // Dropbox ids, without their "id:" prefix
+
+async function serveFile(env, project, fileId, request) {
+  if (!FILE_ID_RE.test(fileId) || !dropboxConfigured(env)) return new Response('Not found', { status: 404 });
+  let opened;
+  try {
+    opened = await openFile(env, project.dropbox.id, fileId, request.headers.get('Range'));
+  } catch (err) {
+    console.error('Dropbox download failed', err.status, err.summary || err);
+    return html('<!doctype html><title>Unavailable</title><p>This document is temporarily unavailable. Please try again shortly.</p>', 502);
+  }
+  if (!opened) return new Response('Not found', { status: 404 });
+
+  const { file, res } = opened;
+  const ext = (file.name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
+  const [type, kind] = FILE_TYPES[ext] || ['application/octet-stream', 'download'];
+  const inline = kind !== 'download';
+  const asciiName = file.name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const headers = {
+    'Content-Type': type,
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    'Cache-Control': 'private, max-age=300',
+    'Accept-Ranges': 'bytes',
+    'X-Portal-File': kind,
+  };
+  for (const h of ['Content-Length', 'Content-Range']) {
+    if (res.headers.get(h)) headers[h] = res.headers.get(h);
+  }
+  return new Response(request.method === 'HEAD' ? null : res.body, { status: res.status, headers });
 }
 
 async function login(request, env) {
@@ -135,7 +202,16 @@ async function admin(request, env, url, parts) {
     const projects = list.keys
       .map((k) => ({ slug: k.name.slice('project:'.length), name: k.metadata?.name || k.name.slice('project:'.length) }))
       .sort((a, b) => a.name.localeCompare(b.name));
-    return html(adminList(projects, url.origin));
+    let dropbox = { connected: false };
+    if (dropboxConfigured(env)) {
+      try {
+        dropbox = { connected: true, account: await accountName(env) };
+      } catch (err) {
+        console.error('Dropbox status check failed', err.status, err.summary || err);
+        dropbox = { connected: false, broken: true };
+      }
+    }
+    return html(adminList(projects, url.origin, dropbox));
   }
 
   if (parts[0] === 'new' && parts.length === 1) {
@@ -173,6 +249,20 @@ async function applyForm(env, project, form) {
   }
   project.links = links;
 
+  const folderInput = String(form.get('dropbox_folder') || '').trim();
+  if (!folderInput) {
+    delete project.dropbox;
+  } else if (folderInput !== project.dropbox?.path) {
+    if (!dropboxConfigured(env)) return 'Dropbox is not connected yet, so a folder cannot be chosen. See README-portal.md.';
+    try {
+      project.dropbox = await resolveFolder(env, folderInput);
+    } catch (err) {
+      if (err instanceof DropboxError && err.status === 400) return err.message;
+      console.error('Dropbox folder check failed', err.status, err.summary || err);
+      return "Couldn't reach Dropbox to check that folder. Try again in a moment.";
+    }
+  }
+
   const photo = form.get('photo');
   if (photo && typeof photo === 'object' && photo.size > 0) {
     if (!PHOTO_TYPES.includes(photo.type)) return 'The photograph must be a JPEG, PNG or WebP image.';
@@ -208,6 +298,7 @@ async function createProject(request, env, url) {
   const values = {
     name,
     location: String(form.get('location') || ''),
+    dropbox: form.get('dropbox_folder') ? { path: String(form.get('dropbox_folder')) } : null,
     links: Object.fromEntries(DOCUMENTS.map(([k]) => [k, String(form.get(`link_${k}`) || '')])),
   };
 

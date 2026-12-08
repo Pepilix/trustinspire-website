@@ -147,6 +147,7 @@
   background: linear-gradient(to top, rgba(20, 18, 19, .9) 0%, rgba(20, 18, 19, .4) 45%, rgba(20, 18, 19, 0) 75%);
 }
 .project-hero--plain::before { display: none; }
+.project-hero--plain { min-height: 0; padding-top: 24px; border-bottom: 1px solid var(--line-dark); }
 
 .project-hero-text {
   position: relative;
@@ -188,6 +189,71 @@
 .doc-name { font-family: var(--serif); font-weight: 500; font-size: 1.5rem; line-height: 1.15; }
 .doc-where { font-size: .8125rem; color: var(--on-dark-2); }
 .docs-empty { color: var(--on-dark-2); padding-block: 12px; }
+
+/* Dropbox file list */
+.doc-search-wrap { margin-bottom: 20px; }
+.doc-search {
+  width: 100%;
+  height: 52px;
+  padding: 0 16px;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--on-dark);
+  background: rgba(241, 238, 232, .04);
+  border: 1px solid rgba(241, 238, 232, .3);
+  border-radius: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.doc-search::placeholder { color: rgba(241, 238, 232, .4); }
+.doc-search:focus { outline: none; border-color: var(--brass); box-shadow: 0 0 0 1px var(--brass); }
+
+.file-group + .file-group { margin-top: 28px; }
+.file-group-title {
+  margin-bottom: 4px;
+  font-family: var(--mono);
+  font-size: .75rem;
+  font-weight: 400;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--brass);
+}
+.file-list { border-top: 1px solid var(--line-dark); }
+.file-link {
+  display: grid;
+  grid-template-columns: 3.25em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 68px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--line-dark);
+  transition: background-color .25s;
+}
+.file-link:hover, .file-link:focus-visible { background: rgba(241, 238, 232, .04); }
+.file-type {
+  display: grid; place-items: center;
+  height: 2.25em;
+  font-family: var(--mono);
+  font-size: .6875rem;
+  letter-spacing: .04em;
+  color: var(--on-dark-2);
+  border: 1px solid var(--line-dark);
+}
+.file-text { display: grid; gap: 2px; min-width: 0; }
+.file-name { font-size: 1rem; font-weight: 500; overflow-wrap: anywhere; }
+.file-meta { font-size: .8125rem; color: var(--on-dark-2); }
+.file-new {
+  font-family: var(--mono);
+  font-size: .6875rem;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: var(--brass);
+  padding: 3px 7px;
+}
+.field-note { font-size: .8125rem; color: var(--on-dark-2); max-width: 46em; }
+.admin-status { margin-top: -12px; }
+.admin-status--ok::before { content: "● "; color: #7fb685; }
 
 .project-foot {
   display: grid;
