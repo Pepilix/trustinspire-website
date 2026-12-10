@@ -3,11 +3,14 @@
 import {
   normalisePassword, generatePassword, hashPassword, verifyPassword, passwordIndex,
   signSession, readSession, sessionCookie, getProject, putProject, slugify, cleanUrl,
-  DOCUMENTS, SLUG_RE, readContacts,
+  DOCUMENTS, SLUG_RE, readContacts, readEmergency, EMERGENCY_FIELDS, PHOTO_FOLDER,
 } from './lib.js';
 import { isAdmin } from './access.js';
-import { dropboxConfigured, listFiles, openFile, resolveFolder, accountName, DropboxError } from './dropbox.js';
-import { loginPage, projectPage, adminList, adminForm, adminPassword, adminDenied } from './views.js';
+import {
+  dropboxConfigured, listFiles, openFile, resolveFolder, accountName, canUpload, thumbnail, uploadFile, DropboxError,
+} from './dropbox.js';
+import { ensureDevice, logEvent, readActivity, deleteActivity } from './activity.js';
+import { loginPage, projectPage, adminList, adminForm, adminPassword, adminDenied, adminActivity } from './views.js';
 
 const MAX_FAILED_LOGINS = 10; // per connection, per 15 minutes
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
@@ -34,14 +37,14 @@ const SECURITY_HEADERS = {
 };
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
     if (path !== '/projects' && !path.startsWith('/projects/')) return env.ASSETS.fetch(request);
 
     let response;
     try {
-      response = await portal(request, env, url, path);
+      response = await portal(request, env, url, path, ctx);
     } catch (err) {
       console.error(err);
       response = html('<!doctype html><title>Something went wrong</title><p>Something went wrong. Please try again.</p>', 500);
@@ -81,7 +84,7 @@ function sameOrigin(request, url) {
   return request.headers.get('Origin') === url.origin;
 }
 
-async function portal(request, env, url, path) {
+async function portal(request, env, url, path, ctx) {
   const parts = path.split('/').slice(2); // ['', 'projects', ...rest]
   const method = request.method;
 
@@ -90,12 +93,12 @@ async function portal(request, env, url, path) {
   if (parts.length === 0) {
     return method === 'GET' || method === 'HEAD' ? html(loginPage()) : html('Method not allowed', 405);
   }
-  if (parts[0] === 'login' && parts.length === 1 && method === 'POST') return login(request, env);
+  if (parts[0] === 'login' && parts.length === 1 && method === 'POST') return login(request, env, ctx);
   if (parts[0] === 'admin') return admin(request, env, url, parts.slice(1));
   if (parts[0] === 'sw.js' && parts.length === 1 && method === 'GET') return serviceWorker(request, env, url);
 
   const slug = parts[0];
-  const isFile = parts[1] === 'files' && parts.length === 3;
+  const isFile = (parts[1] === 'files' || parts[1] === 'thumbs') && parts.length === 3;
   if (!SLUG_RE.test(slug) || (parts.length > 2 && !isFile)) return html(loginPage(), 404);
   const project = await getProject(env, slug);
   const signedIn = project ? await readSession(env, request, project) : false;
@@ -103,8 +106,25 @@ async function portal(request, env, url, path) {
   if (parts.length === 1 && (method === 'GET' || method === 'HEAD')) {
     // Signed out, wrong project or no such project: the same login page, so addresses reveal nothing.
     if (!signedIn) return html(loginPage());
+    // Background refreshes by "Save for offline" say how many documents they just saved.
+    const sync = request.headers.get('X-Portal-Sync');
+    const device = ensureDevice(request);
+    if (method === 'GET' && sync === null) logEvent(env, ctx, request, slug, 'view', '', device.id);
+    else if (Number(sync) > 0) logEvent(env, ctx, request, slug, 'offline', `${Number(sync)} documents`, device.id);
+    const [files, uploads] = await Promise.all([projectFiles(env, project), uploadsOn(env, project)]);
     // The marker tells the offline helper this is a project page worth keeping, not the login page.
-    return html(projectPage(project, await projectFiles(env, project)), 200, { 'X-Portal-Page': 'project' });
+    return html(projectPage(project, files, { uploads, uploaded: url.searchParams.get('uploaded') }), 200, {
+      'X-Portal-Page': 'project',
+      ...(device.cookie ? { 'Set-Cookie': device.cookie } : {}),
+    });
+  }
+  if (parts[1] === 'photos' && parts.length === 2 && method === 'POST') {
+    if (!signedIn) return new Response('Not found', { status: 404 });
+    return uploadPhotos(request, env, ctx, project);
+  }
+  if (parts[1] === 'thumbs' && method === 'GET') {
+    if (!signedIn || !project.dropbox) return new Response('Not found', { status: 404 });
+    return serveThumb(env, project, parts[2]);
   }
   if (parts[1] === 'manifest.webmanifest' && parts.length === 2 && method === 'GET') {
     if (!signedIn) return new Response('Not found', { status: 404 });
@@ -112,9 +132,9 @@ async function portal(request, env, url, path) {
       headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'private, no-cache' },
     });
   }
-  if (isFile && (method === 'GET' || method === 'HEAD')) {
+  if (isFile && parts[1] === 'files' && (method === 'GET' || method === 'HEAD')) {
     if (!signedIn || !project.dropbox) return new Response('Not found', { status: 404 });
-    return serveFile(env, project, parts[2], request);
+    return serveFile(env, project, parts[2], request, ctx);
   }
   if (parts[1] === 'photo' && method === 'GET') {
     if (!signedIn || !project.hasPhoto) return new Response('Not found', { status: 404 });
@@ -125,6 +145,7 @@ async function portal(request, env, url, path) {
     });
   }
   if (parts[1] === 'logout' && method === 'POST') {
+    if (signedIn) logEvent(env, ctx, request, slug, 'logout');
     return redirect('/projects', { 'Set-Cookie': sessionCookie(slug, '', 0) });
   }
   return html(loginPage(), 404);
@@ -181,7 +202,7 @@ const FILE_TYPES = {
 };
 const FILE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/; // Dropbox ids, without their "id:" prefix
 
-async function serveFile(env, project, fileId, request) {
+async function serveFile(env, project, fileId, request, ctx) {
   if (!FILE_ID_RE.test(fileId) || !dropboxConfigured(env)) return new Response('Not found', { status: 404 });
   let opened;
   try {
@@ -207,10 +228,106 @@ async function serveFile(env, project, fileId, request) {
   for (const h of ['Content-Length', 'Content-Range']) {
     if (res.headers.get(h)) headers[h] = res.headers.get(h);
   }
+  // One entry per opening: viewers that fetch a PDF in pieces only count the first piece, and
+  // "Save for offline" downloads aren't openings.
+  const range = request.headers.get('Range');
+  if (request.method === 'GET' && !request.headers.get('X-Portal-Sync') && (!range || /^bytes=0-/.test(range))) {
+    const base = project.dropbox.path ? `${project.dropbox.path.toLowerCase()}/` : null;
+    const name = base && file.path_lower.startsWith(base) ? file.path_display.slice(base.length) : file.name;
+    logEvent(env, ctx, request, project.slug, 'open', name);
+  }
   return new Response(request.method === 'HEAD' ? null : res.body, { status: res.status, headers });
 }
 
-async function login(request, env) {
+async function serveThumb(env, project, fileId) {
+  if (!FILE_ID_RE.test(fileId) || !dropboxConfigured(env)) return new Response('Not found', { status: 404 });
+  let res;
+  try {
+    res = await thumbnail(env, project.dropbox.id, fileId);
+  } catch (err) {
+    console.error('Dropbox thumbnail failed', err.status, err.summary || err);
+    return new Response('Unavailable', { status: 502 });
+  }
+  if (!res) return new Response('Not found', { status: 404 });
+  return new Response(res.body, {
+    headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400', 'X-Portal-File': 'image' },
+  });
+}
+
+// --- Progress photos ------------------------------------------------------------
+
+const UPLOAD_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' };
+const MAX_UPLOAD_FILES = 10;
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
+async function uploadsOn(env, project) {
+  if (!project.allowUploads || !project.dropbox) return false;
+  try {
+    return await canUpload(env);
+  } catch (err) {
+    console.error('Dropbox permission check failed', err.status, err.summary || err);
+    return false;
+  }
+}
+
+// "2026-12-10 1432" in UK time, so photos sort by when they were added.
+function stamp(date = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}${p.minute}`;
+}
+
+function safeName(text) {
+  // Characters Dropbox and Windows don't allow in file names; "Kitchen: first fix" becomes "Kitchen - first fix".
+  return String(text).replace(/\s*:\s*/g, ' - ').replace(/[\\/*?"<>|\x00-\x1f]+/g, '-').replace(/\s+/g, ' ').trim();
+}
+
+async function uploadPhotos(request, env, ctx, project) {
+  const wantsJson = (request.headers.get('Accept') || '').includes('application/json');
+  const back = `/projects/${project.slug}`;
+  const reply = (status, body) => (wantsJson
+    ? new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+    : status === 200
+      ? redirect(`${back}?uploaded=${body.added}#photos`)
+      : html(`<!doctype html><title>Photos not added</title><p>${body.error.replace(/</g, '&lt;')}</p><p><a href="${back}#photos">Back to the project</a></p>`, status));
+
+  if (!(await uploadsOn(env, project))) return reply(403, { error: 'Photo uploads are not switched on for this project.' });
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return reply(400, { error: 'The upload did not arrive. Please try again.' });
+  }
+  const name = safeName(form.get('name') || '').slice(0, 40);
+  const caption = safeName(form.get('caption') || '').slice(0, 80);
+  const files = form.getAll('photos').filter((p) => p && typeof p === 'object' && p.size > 0);
+  if (!name) return reply(400, { error: 'Add your name, so the team knows who took the photos.' });
+  if (!files.length) return reply(400, { error: 'Choose at least one photo.' });
+  if (files.length > MAX_UPLOAD_FILES) return reply(400, { error: `Add up to ${MAX_UPLOAD_FILES} photos at a time.` });
+  for (const p of files) {
+    if (!UPLOAD_TYPES[p.type]) return reply(400, { error: 'Photos must be JPEG, PNG, WebP or HEIC images.' });
+    if (p.size > MAX_UPLOAD_BYTES) return reply(400, { error: 'One of the photos is too large (over 20 MB).' });
+  }
+
+  const when = stamp();
+  let added = 0;
+  try {
+    for (const [i, p] of files.entries()) {
+      const label = `${when} ${caption || 'Photo'}${files.length > 1 ? ` ${i + 1}` : ''} (${name})`;
+      await uploadFile(env, project.dropbox.id, `${PHOTO_FOLDER}/${label}.${UPLOAD_TYPES[p.type]}`, await p.arrayBuffer());
+      added++;
+    }
+  } catch (err) {
+    console.error('Dropbox upload failed', err.status, err.summary || err);
+    if (added) logEvent(env, ctx, request, project.slug, 'upload', `${added} photo${added === 1 ? '' : 's'} by ${name}`);
+    return reply(502, { error: added ? `Only ${added} of ${files.length} photos were added. Please try the rest again.` : "Dropbox couldn't be reached. Please try again." , added });
+  }
+  logEvent(env, ctx, request, project.slug, 'upload', `${added} photo${added === 1 ? '' : 's'} by ${name}${caption ? `: ${caption}` : ''}`);
+  return reply(200, { added });
+}
+
+async function login(request, env, ctx) {
   const ip = request.headers.get('CF-Connecting-IP') || 'local';
   const limitKey = `rl:${ip}`;
   const failures = parseInt((await env.PORTAL.get(limitKey)) || '0', 10);
@@ -231,7 +348,12 @@ async function login(request, env) {
   }
 
   const token = await signSession(env, project.slug, project.sessionVersion);
-  return redirect(`/projects/${project.slug}`, { 'Set-Cookie': sessionCookie(project.slug, token) });
+  const device = ensureDevice(request);
+  logEvent(env, ctx, request, project.slug, 'login', '', device.id);
+  const headers = new Headers({ Location: `/projects/${project.slug}` });
+  headers.append('Set-Cookie', sessionCookie(project.slug, token));
+  if (device.cookie) headers.append('Set-Cookie', device.cookie);
+  return new Response(null, { status: 303, headers });
 }
 
 // --- Admin ------------------------------------------------------------------
@@ -248,7 +370,7 @@ async function admin(request, env, url, parts) {
     let dropbox = { connected: false };
     if (dropboxConfigured(env)) {
       try {
-        dropbox = { connected: true, account: await accountName(env) };
+        dropbox = { connected: true, account: await accountName(env), uploads: await canUpload(env) };
       } catch (err) {
         console.error('Dropbox status check failed', err.status, err.summary || err);
         dropbox = { connected: false, broken: true };
@@ -266,7 +388,13 @@ async function admin(request, env, url, parts) {
     const project = await getProject(env, parts[0]);
     if (!project) return redirect('/projects/admin');
     // A fresh look at the folder, so staff can check a new drawing has reached the portal.
-    if (method === 'GET') return html(adminForm({ project, files: await projectFiles(env, project, { fresh: true }) }));
+    if (method === 'GET') {
+      const [files, writable] = await Promise.all([
+        projectFiles(env, project, { fresh: true }),
+        dropboxConfigured(env) ? canUpload(env).catch(() => false) : false,
+      ]);
+      return html(adminForm({ project, files, writable }));
+    }
     if (method === 'POST') {
       const form = await request.formData();
       const action = form.get('action');
@@ -274,6 +402,11 @@ async function admin(request, env, url, parts) {
       if (action === 'reset') return resetPassword(env, project, url);
       if (action === 'delete') return deleteProject(env, project, form);
     }
+  }
+  if (parts.length === 2 && parts[1] === 'activity' && SLUG_RE.test(parts[0]) && method === 'GET') {
+    const project = await getProject(env, parts[0]);
+    if (!project) return redirect('/projects/admin');
+    return html(adminActivity(project, await readActivity(env, project.slug)));
   }
   return redirect('/projects/admin');
 }
@@ -296,6 +429,11 @@ async function applyForm(env, project, form) {
   const { contacts, error: contactError } = readContacts(form);
   if (contactError) return contactError;
   project.contacts = contacts;
+
+  const { emergency, error: emergencyError } = readEmergency(form);
+  if (emergencyError) return emergencyError;
+  if (emergency) project.emergency = emergency; else delete project.emergency;
+  project.allowUploads = form.get('allow_uploads') === 'on';
 
   const folderInput = String(form.get('dropbox_folder') || '').trim();
   if (!folderInput) {
@@ -349,6 +487,8 @@ async function createProject(request, env, url) {
     dropbox: form.get('dropbox_folder') ? { path: String(form.get('dropbox_folder')) } : null,
     links: Object.fromEntries(DOCUMENTS.map(([k]) => [k, String(form.get(`link_${k}`) || '')])),
     contacts: contactValues(form),
+    emergency: emergencyValues(form),
+    allowUploads: form.get('allow_uploads') === 'on',
   };
 
   if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) {
@@ -375,9 +515,19 @@ function contactValues(form) {
     .map((f) => [f, String(form.get(`contact_${f}_${i}`) || '')])));
 }
 
+function emergencyValues(form) {
+  const out = {};
+  for (const [k] of EMERGENCY_FIELDS) out[k] = String(form.get(`emergency_${k}`) || '');
+  return out;
+}
+
 async function saveProject(env, project, form) {
+  const before = { ...project };
   const error = await applyForm(env, project, form);
-  if (error) return html(adminForm({ project: { ...project, contacts: contactValues(form) }, error }), 400);
+  if (error) {
+    const typed = { ...before, contacts: contactValues(form), emergency: emergencyValues(form), allowUploads: form.get('allow_uploads') === 'on' };
+    return html(adminForm({ project: typed, error }), 400);
+  }
   await putProject(env, project);
   return redirect(`/projects/admin/${project.slug}`);
 }
@@ -396,6 +546,7 @@ async function deleteProject(env, project, form) {
     env.PORTAL.delete(`project:${project.slug}`),
     env.PORTAL.delete(`photo:${project.slug}`),
     project.pwIndex ? env.PORTAL.delete(`pwidx:${project.pwIndex}`) : null,
+    deleteActivity(env, project.slug),
   ]);
   return redirect('/projects/admin');
 }

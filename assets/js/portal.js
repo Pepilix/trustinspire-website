@@ -84,5 +84,5 @@
   if (search) search.addEventListener('input', filter);
 
   // Opening a shared #folder link, or coming Back from a file, keeps the chosen folder.
-  if (/^#docs-s\d+$/.test(location.hash) && document.getElementById(location.hash.slice(1))) show(location.hash.slice(1), false);
+  if (/^#(docs-s\d+|photos)$/.test(location.hash) && document.getElementById(location.hash.slice(1))) show(location.hash.slice(1), false);
 })();

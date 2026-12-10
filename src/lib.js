@@ -195,3 +195,35 @@ export function readContacts(form) {
 export function telHref(phone) {
   return `tel:${phone.replace(/[^\d+]/g, '')}`;
 }
+
+// --- Emergency card -----------------------------------------------------------
+
+export const EMERGENCY_FIELDS = [
+  // [key, label, max length, kind]
+  ['site_address', 'Site address', 200, 'text'],
+  ['assembly_point', 'Fire assembly point', 160, 'text'],
+  ['first_aider_name', 'First aider', 80, 'text'],
+  ['first_aider_phone', 'First aider phone', 25, 'phone'],
+  ['site_contact_name', 'Site manager', 80, 'text'],
+  ['site_contact_phone', 'Site manager phone', 25, 'phone'],
+  ['hospital_name', 'Nearest A&E', 120, 'text'],
+  ['hospital_address', 'A&E address', 200, 'text'],
+  ['safety_notes', 'Other safety notes', 600, 'text'],
+];
+
+export function validPhone(phone) {
+  return /^\+?[0-9 ()-]{6,25}$/.test(phone) && phone.replace(/\D/g, '').length >= 6;
+}
+
+// Reads emergency_<key> from the admin form. Returns { emergency } (null when all blank) or { error }.
+export function readEmergency(form) {
+  const out = {};
+  for (const [key, label, max, kind] of EMERGENCY_FIELDS) {
+    const value = String(form.get(`emergency_${key}`) || '').trim().replace(/\r\n?/g, '\n').slice(0, max);
+    if (!value) continue;
+    if (kind === 'phone' && !validPhone(value)) return { error: `The ${label.toLowerCase()} number doesn't look right. Use digits, spaces and an optional + only.` };
+    out[key] = value;
+  }
+  return { emergency: Object.keys(out).length ? out : null };
+}
+export const PHOTO_FOLDER = 'Progress photos';

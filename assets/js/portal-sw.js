@@ -14,7 +14,7 @@ const PAGES = 'portal-pages';
 const filesCache = (slug) => `portal-files-${slug}`;
 const SLUG = '[a-z0-9]+(?:-[a-z0-9]+)*';
 const PAGE_RE = new RegExp(`^/projects/(${SLUG})/?$`);
-const SAVED_RE = new RegExp(`^/projects/(${SLUG})/(?:files/[A-Za-z0-9_-]+|photo)$`);
+const SAVED_RE = new RegExp(`^/projects/(${SLUG})/(?:files/[A-Za-z0-9_-]+|thumbs/[A-Za-z0-9_-]+|photo)$`);
 const NOT_PROJECTS = new Set(['admin', 'login', 'logout', 'new']);
 const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
 
@@ -107,7 +107,7 @@ function offlinePage(message = "This project hasn't been saved on this device ye
   const body = `<!doctype html><html lang="en-GB"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Offline | Inspire Project Portal</title>
-<link rel="stylesheet" href="/assets/css/styles.css?v=6"><link rel="stylesheet" href="/assets/css/portal.css?v=8"></head>
+<link rel="stylesheet" href="/assets/css/styles.css?v=6"><link rel="stylesheet" href="/assets/css/portal.css?v=9"></head>
 <body class="portal portal--login"><main class="wrap portal-login"><div class="login-panel">
 <p class="portal-kicker">Project portal</p><h1 class="portal-title">You're offline</h1>
 <p class="portal-lede">${message}</p></div></main></body></html>`;

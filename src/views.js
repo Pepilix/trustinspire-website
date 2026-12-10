@@ -1,6 +1,6 @@
 // Server-rendered pages for the project portal. They reuse the main site's stylesheet,
 // fonts and logo, plus portal.css for the few portal-only components.
-import { escapeHtml as e, DOCUMENTS, SESSION_DAYS, MAX_CONTACTS, telHref } from './lib.js';
+import { escapeHtml as e, DOCUMENTS, SESSION_DAYS, MAX_CONTACTS, EMERGENCY_FIELDS, PHOTO_FOLDER, telHref } from './lib.js';
 
 const FONTS = 'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=IBM+Plex+Mono:wght@400&family=Inter:wght@400;500;600&display=swap';
 
@@ -23,7 +23,7 @@ function page({ title, body, bodyClass = '', scripts = [], head = '' }) {
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="${FONTS}">
   <link rel="stylesheet" href="/assets/css/styles.css?v=6">
-  <link rel="stylesheet" href="/assets/css/portal.css?v=8">
+  <link rel="stylesheet" href="/assets/css/portal.css?v=9">
 ${head}</head>
 <body class="portal ${bodyClass}">
 ${body}
@@ -107,12 +107,64 @@ function fileRow(slug, f, now, { showFolder = false } = {}) {
         </li>`;
 }
 
+// Health and safety always comes first; photo folders show as a gallery, last.
+const isSafety = (name) => /health|safety|\bh ?& ?s\b|\brams\b/i.test(name);
+const isPhotos = (name) => /photo/i.test(name);
+const IMAGE_RE = /\.(jpe?g|png|webp|gif|heic|heif)$/i;
+
+function sectionRank(name) {
+  if (isSafety(name)) return 0;
+  if (name === 'General') return 1;
+  if (isPhotos(name)) return 3;
+  return 2;
+}
+
+function photoItem(slug, f) {
+  const v = new Date(f.modified).getTime().toString(36);
+  const label = f.name.replace(/\.[^.]+$/, '').replace(/^\d{4}-\d{2}-\d{2} \d{4} /, '');
+  return `<li class="photo">
+            <a class="photo-link" href="/projects/${e(slug)}/files/${e(f.id)}?v=${e(v)}">
+              <img src="/projects/${e(slug)}/thumbs/${e(f.id)}?v=${e(v)}" alt="${e(label)}" loading="lazy" decoding="async" width="320" height="240">
+              <span class="photo-cap"><span class="photo-cap-text">${e(label)}</span><span class="photo-cap-date">${e(dateFmt.format(new Date(f.modified)))}</span></span>
+            </a>
+          </li>`;
+}
+
+function uploadForm(slug, uploaded) {
+  const n = Number(uploaded) || 0;
+  return `<form class="photo-upload" method="post" action="/projects/${e(slug)}/photos" enctype="multipart/form-data" data-photo-upload>
+          <div class="photo-upload-head">
+            <p class="photo-upload-title">Add progress photos</p>
+            <label class="portal-btn portal-btn--primary photo-pick">Take or choose photos
+              <input class="photo-input" type="file" name="photos" accept="image/*" multiple required>
+            </label>
+          </div>
+          <ul class="photo-preview" data-photo-preview role="list" hidden></ul>
+          <div class="photo-upload-fields">
+            <div class="field">
+              <label for="pu-caption">What does it show? <span class="field-hint">optional</span></label>
+              <input id="pu-caption" name="caption" maxlength="80" placeholder="Kitchen first fix" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="pu-name">Your name</label>
+              <input id="pu-name" name="name" maxlength="40" required autocomplete="name">
+            </div>
+          </div>
+          <div class="photo-upload-foot">
+            <button class="portal-btn portal-btn--quiet" type="submit" data-photo-submit>Add photos</button>
+            <p class="photo-upload-status" data-photo-status role="status">${n ? `${n} photo${n === 1 ? '' : 's'} added. Thank you.` : ''}</p>
+          </div>
+          <progress class="offline-progress" data-photo-progress max="1" value="0" hidden></progress>
+          <p class="field-note">Photos go into the project's Dropbox. Everyone with this project's password can see them.</p>
+        </form>`;
+}
+
 // Top-level subfolders become sections with their own menu entry; deeper folders become sub-headings.
-function fileBrowser(project, result) {
+function fileBrowser(project, result, { uploads = false, uploaded = null } = {}) {
   if (result.error) {
     return `<p class="docs-empty">The documents couldn't be loaded just now. Refresh the page to try again.</p>`;
   }
-  if (!result.files.length) return `<p class="docs-empty">Documents will appear here as your project team adds them.</p>`;
+  if (!result.files.length && !uploads) return `<p class="docs-empty">Documents will appear here as your project team adds them.</p>`;
 
   const now = Date.now();
   const sections = new Map(); // name -> Map(subfolder -> files)
@@ -125,21 +177,52 @@ function fileBrowser(project, result) {
     if (!groups.has(sub)) groups.set(sub, []);
     groups.get(sub).push(f);
   }
-  // Loose files in the project folder itself come first.
-  const ordered = [...sections].sort(([a], [b]) => (a === 'General' ? -1 : b === 'General' ? 1 : 0));
+  if (uploads && ![...sections.keys()].some(isPhotos)) sections.set(PHOTO_FOLDER, new Map([['', []]]));
+  const ordered = [...sections].sort(([a], [b]) => sectionRank(a) - sectionRank(b));
+  // Photos have their own gallery, so "Recently updated" lists documents only.
   const recent = [...result.files]
     .filter((f) => now - new Date(f.modified).getTime() < NEW_DAYS * 864e5)
+    .filter((f) => !(isPhotos(f.folder.split(' / ')[0]) && IMAGE_RE.test(f.name)))
     .sort((a, b) => b.modified.localeCompare(a.modified))
     .slice(0, RECENT_MAX);
-  const sectionId = (i) => `docs-s${i}`;
+  // The first photo folder gets the #photos address (used after an upload).
+  const photosAt = ordered.findIndex(([name]) => isPhotos(name));
+  const sectionId = (i) => (i === photosAt ? 'photos' : `docs-s${i}`);
   const count = (groups) => [...groups.values()].reduce((n, list) => n + list.length, 0);
+  const kind = (name) => (isSafety(name) ? ' file-nav-item--safety' : '');
 
   const nav = `<nav class="file-nav" aria-label="Document folders" hidden>
       <ul role="list">
         <li><a class="file-nav-item" href="#docs-all" data-show="" aria-current="true">All documents <span class="file-nav-count">${result.files.length}</span></a></li>
-        ${ordered.map(([name, groups], i) => `<li><a class="file-nav-item" href="#${sectionId(i)}" data-show="${sectionId(i)}">${e(name)} <span class="file-nav-count">${count(groups)}</span></a></li>`).join('\n        ')}
+        ${ordered.map(([name, groups], i) => `<li><a class="file-nav-item${kind(name)}" href="#${sectionId(i)}" data-show="${sectionId(i)}">${e(name)} <span class="file-nav-count">${count(groups)}</span></a></li>`).join('\n        ')}
       </ul>
     </nav>`;
+
+  const section = ([name, groups], i) => {
+    const photos = isPhotos(name);
+    const safety = isSafety(name);
+    const cls = `file-section${safety ? ' file-section--safety' : ''}${photos ? ' file-section--photos' : ''}`;
+    const body = [...groups].map(([sub, files]) => {
+      const images = photos ? files.filter((f) => IMAGE_RE.test(f.name)) : [];
+      const others = photos ? files.filter((f) => !IMAGE_RE.test(f.name)) : files;
+      return `<div class="file-group" data-group>
+          ${sub ? `<h4 class="file-group-title">${e(sub)}</h4>` : ''}
+          ${images.length ? `<ul class="photo-grid" role="list">
+          ${[...images].sort((a, b) => b.modified.localeCompare(a.modified)).map((f) => photoItem(project.slug, f)).join('\n          ')}
+          </ul>` : ''}
+          ${others.length ? `<ul class="file-list" role="list">
+          ${others.map((f) => fileRow(project.slug, f, now)).join('\n          ')}
+          </ul>` : ''}
+        </div>`;
+    }).join('\n        ');
+    const empty = photos && !count(groups) ? '<p class="docs-empty">No photos yet.</p>' : '';
+    return `<section class="${cls}" id="${sectionId(i)}" data-section aria-labelledby="${sectionId(i)}-t">
+        <h3 class="file-section-title" id="${sectionId(i)}-t">${safety ? '<span class="safety-mark" aria-hidden="true"></span>' : ''}${e(name)} <span class="file-section-count">${count(groups)}</span></h3>
+        ${photos && uploads ? uploadForm(project.slug, uploaded) : ''}
+        ${empty}
+        ${body}
+      </section>`;
+  };
 
   return `<div class="files" id="docs-all">
     ${nav}
@@ -154,18 +237,37 @@ function fileBrowser(project, result) {
         ${recent.map((f) => fileRow(project.slug, f, now, { showFolder: true })).join('\n        ')}
         </ul>
       </section>` : ''}
-      ${ordered.map(([name, groups], i) => `<section class="file-section" id="${sectionId(i)}" data-section aria-labelledby="${sectionId(i)}-t">
-        <h3 class="file-section-title" id="${sectionId(i)}-t">${e(name)} <span class="file-section-count">${count(groups)}</span></h3>
-        ${[...groups].map(([sub, files]) => `<div class="file-group" data-group>
-          ${sub ? `<h4 class="file-group-title">${e(sub)}</h4>` : ''}
-          <ul class="file-list" role="list">
-          ${files.map((f) => fileRow(project.slug, f, now)).join('\n          ')}
-          </ul>
-        </div>`).join('\n        ')}
-      </section>`).join('\n      ')}
+      ${ordered.map(section).join('\n      ')}
       <p class="docs-empty docs-nomatch" hidden role="status">No documents match that search.</p>
     </div>
   </div>`;
+}
+
+function mapsLink(place) {
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(place)}`;
+}
+
+// Shown above the documents: what to do and who to call, saved offline with the page.
+function emergencyCard(em) {
+  if (!em) return '';
+  const person = (name, phone) => `${name ? `<span>${e(name)}</span>` : ''}${phone ? ` <a class="emergency-tel" href="${e(telHref(phone))}">${e(phone)}</a>` : ''}`;
+  const rows = [
+    em.site_address && ['Site address', `<span class="emergency-pre">${e(em.site_address)}</span><span class="emergency-hint">Give this to the 999 operator.</span>`],
+    em.assembly_point && ['Fire assembly point', e(em.assembly_point)],
+    (em.first_aider_name || em.first_aider_phone) && ['First aider', person(em.first_aider_name, em.first_aider_phone)],
+    (em.site_contact_name || em.site_contact_phone) && ['Site manager', person(em.site_contact_name, em.site_contact_phone)],
+    (em.hospital_name || em.hospital_address) && ['Nearest A&amp;E', `${em.hospital_name ? `<span>${e(em.hospital_name)}</span>` : ''}${em.hospital_address ? `<span class="emergency-pre">${e(em.hospital_address)}</span>` : ''}<a class="text-link emergency-maps" href="${e(mapsLink([em.hospital_name, em.hospital_address].filter(Boolean).join(', ')))}" target="_blank" rel="noopener noreferrer">Directions <span class="rule-arrow" aria-hidden="true"></span></a>`],
+  ].filter(Boolean);
+  return `<aside class="emergency" aria-labelledby="emergency-title">
+      <div class="emergency-head">
+        <h3 class="emergency-title" id="emergency-title"><span class="emergency-mark" aria-hidden="true"></span>In an emergency</h3>
+        <a class="portal-btn emergency-call" href="tel:999">Call 999</a>
+      </div>
+      ${rows.length ? `<dl class="emergency-list">
+        ${rows.map(([label, value]) => `<div class="emergency-row"><dt>${label}</dt><dd>${value}</dd></div>`).join('\n        ')}
+      </dl>` : ''}
+      ${em.safety_notes ? `<p class="emergency-notes emergency-pre">${e(em.safety_notes)}</p>` : ''}
+    </aside>`;
 }
 
 function contactsSection(contacts) {
@@ -200,7 +302,7 @@ const offlineTools = `<div class="offline-tools" data-offline hidden>
       </div>
     </div>`;
 
-export function projectPage(project, files = null) {
+export function projectPage(project, files = null, { uploads = false, uploaded = null } = {}) {
   const docs = DOCUMENTS.filter(([key]) => project.links?.[key]);
   const contacts = project.contacts || [];
   const base = `/projects/${e(project.slug)}`;
@@ -208,10 +310,11 @@ export function projectPage(project, files = null) {
     ? `<img src="${base}/photo?v=${e(project.photoVersion || 1)}" alt="" width="1600" height="1000">`
     : '';
   const canSave = Boolean(files?.files?.length);
+  const card = emergencyCard(project.emergency);
   return page({
     title: `${project.name} | Inspire Project Portal`,
     bodyClass: 'portal--project',
-    scripts: ['/assets/js/portal.js?v=4', '/assets/js/portal-app.js?v=1'],
+    scripts: ['/assets/js/portal.js?v=5', '/assets/js/portal-app.js?v=2'],
     head: `  <link rel="manifest" href="${base}/manifest.webmanifest" crossorigin="use-credentials">
   <link rel="apple-touch-icon" href="/assets/images/app-icon-180.png">
   <meta name="mobile-web-app-capable" content="yes">
@@ -246,9 +349,10 @@ export function projectPage(project, files = null) {
 
   ${files ? `<section class="wrap project-docs" aria-labelledby="docs-title">
     <h2 class="docs-title" id="docs-title">Project documents</h2>
+    ${card}
     ${canSave ? offlineTools : ''}
-    ${fileBrowser(project, files)}
-  </section>` : ''}
+    ${fileBrowser(project, files, { uploads, uploaded })}
+  </section>` : card ? `<section class="wrap project-docs">${card}</section>` : ''}
 
   ${contacts.length ? contactsSection(contacts) : ''}
 
@@ -291,7 +395,7 @@ ${inner}
 
 export function adminList(projects, origin, dropbox = { connected: false }) {
   const status = dropbox.connected
-    ? `<p class="admin-meta admin-status admin-status--ok">Dropbox connected: ${e(dropbox.account)}</p>`
+    ? `<p class="admin-meta admin-status admin-status--ok">Dropbox connected: ${e(dropbox.account)}${dropbox.uploads ? ' · photo uploads allowed' : ' · read-only (reconnect to allow photo uploads)'}</p>`
     : `<p class="admin-meta admin-status">${dropbox.broken
       ? 'Dropbox is set up but not responding. If this persists, reconnect it (README-portal.md).'
       : 'Dropbox is not connected yet, so projects can only use links. See README-portal.md.'}</p>`;
@@ -300,7 +404,10 @@ export function adminList(projects, origin, dropbox = { connected: false }) {
         <p class="admin-name">${e(p.name)}</p>
         <p class="admin-meta">${e(origin)}/projects/${e(p.slug)}</p>
       </div>
-      <a class="portal-btn portal-btn--quiet" href="/projects/admin/${e(p.slug)}">Edit</a>
+      <div class="admin-row-actions">
+        <a class="portal-btn portal-btn--text" href="/projects/admin/${e(p.slug)}/activity">Activity</a>
+        <a class="portal-btn portal-btn--quiet" href="/projects/admin/${e(p.slug)}">Edit</a>
+      </div>
     </li>`).join('\n');
   return adminShell('Projects', `<div class="admin-head">
   <h1 class="portal-title">Projects</h1>
@@ -349,11 +456,27 @@ function folderCheck(files) {
 </section>`;
 }
 
-export function adminForm({ project = null, values = null, error = '', files = null } = {}) {
+function emergencyFields(em = {}) {
+  return `<div class="emergency-fields">
+    ${EMERGENCY_FIELDS.map(([key, label, max, kind]) => {
+      const id = `emergency-${key.replace(/_/g, '-')}`;
+      const value = e(em?.[key] || '');
+      const input = key === 'safety_notes' || key.endsWith('address')
+        ? `<textarea id="${id}" name="emergency_${key}" maxlength="${max}" rows="${key === 'safety_notes' ? 3 : 2}">${value}</textarea>`
+        : `<input id="${id}" name="emergency_${key}" maxlength="${max}"${kind === 'phone' ? ' type="tel"' : ''} value="${value}" autocomplete="off">`;
+      return `<div class="field${key === 'safety_notes' ? ' field--wide' : ''}">
+        <label for="${id}">${e(label)}</label>
+        ${input}
+      </div>`;
+    }).join('\n    ')}
+  </div>`;
+}
+
+export function adminForm({ project = null, values = null, error = '', files = null, writable = false } = {}) {
   const isNew = !project;
   const p = project || values || {};
   const action = isNew ? '/projects/admin/new' : `/projects/admin/${e(p.slug)}`;
-  return adminShell(isNew ? 'Add a project' : p.name, `<h1 class="portal-title">${isNew ? 'Add a project' : e(p.name)}</h1>
+  return adminShell(isNew ? 'Add a project' : p.name, `<div class="admin-head"><h1 class="portal-title">${isNew ? 'Add a project' : e(p.name)}</h1>${isNew ? '' : `<a class="portal-btn portal-btn--quiet" href="/projects/admin/${e(p.slug)}/activity">Activity</a>`}</div>
 ${error ? `<p class="form-error" role="alert">${e(error)}</p>` : ''}
 <form class="admin-form" method="post" action="${action}" enctype="multipart/form-data">
   <input type="hidden" name="action" value="save">
@@ -378,6 +501,19 @@ ${error ? `<p class="form-error" role="alert">${e(error)}</p>` : ''}
     <input id="dropbox_folder" name="dropbox_folder" maxlength="500" value="${e(p.dropbox?.path || '')}" placeholder="/Projects/82 Cavendish Street/Client portal">
     <p class="field-note">Paste the folder's path or a Dropbox link to it. Use a folder made for the portal, and keep anything internal (pricing, correspondence) outside it. Subfolders become headings.</p>
   </div>
+  <fieldset class="field-group">
+    <legend>Emergency card <span class="field-hint">optional; shown above the documents with a Call 999 button, and saved for offline use</span></legend>
+    ${emergencyFields(p.emergency)}
+    <p class="field-note">Any folder named Health and safety (or H&amp;S, RAMS) is pinned to the top of the documents.</p>
+  </fieldset>
+  <fieldset class="field-group">
+    <legend>Progress photos</legend>
+    <label class="check">
+      <input type="checkbox" name="allow_uploads"${p.allowUploads ? ' checked' : ''}>
+      <span>Let people add photos from the project page <span class="field-hint">saved to "${e(PHOTO_FOLDER)}" in the project's Dropbox folder; anyone with the password can add and see them</span></span>
+    </label>
+    ${isNew || writable ? '' : '<p class="field-note">Dropbox is connected read-only, so uploads stay hidden until it is reconnected with write access (README-portal.md).</p>'}
+  </fieldset>
   <fieldset class="field-group">
     <legend>Project contacts <span class="field-hint">optional; shown on the project page with Call and Email buttons</span></legend>
     ${contactFields(p.contacts)}
@@ -432,4 +568,53 @@ export function adminDenied() {
     title: 'Not available | Inspire',
     body: `${header()}<main class="wrap portal-login"><div class="login-panel"><h1 class="portal-title">Not available</h1><p class="portal-lede">This page is for the Inspire team.</p></div></main>`,
   });
+}
+
+// --- Activity ----------------------------------------------------------------
+
+const EVENT_TEXT = {
+  login: () => 'Signed in',
+  view: () => 'Opened the project',
+  open: (d) => `Opened <strong>${e(d)}</strong>`,
+  offline: (d) => `Saved ${e(d)} for offline`,
+  upload: (d) => `Added ${e(d)}`,
+  logout: () => 'Logged out',
+};
+
+export function adminActivity(project, data) {
+  const when = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+  const back = `<p><a class="text-link" href="/projects/admin/${e(project.slug)}">Back to ${e(project.name)} <span class="rule-arrow" aria-hidden="true"></span></a></p>`;
+  if (!data) {
+    return adminShell(`${project.name} activity`, `<h1 class="portal-title">Activity</h1><p class="admin-empty">The activity log isn't set up (no database binding).</p>${back}`);
+  }
+  // Devices are numbered in the order they first appeared.
+  const names = new Map();
+  for (const r of [...data.rows].reverse()) {
+    if (r.device && !names.has(r.device)) names.set(r.device, `Device ${names.size + 1}`);
+  }
+  const s = data.summary;
+  const tile = (n, label) => `<div class="stat"><p class="stat-n">${Number(n) || 0}</p><p class="stat-label">${label}</p></div>`;
+  return adminShell(`${project.name} activity`, `<div class="admin-head">
+  <h1 class="portal-title">${e(project.name)}: activity</h1>
+</div>
+<p class="admin-meta">Last 30 days. Everyone shares one password, so people are shown as devices. Nothing is kept for more than 12 months.</p>
+<div class="stats">
+  ${tile(s.views, 'Project opened')}
+  ${tile(s.devices, 'Devices')}
+  ${tile(s.opens, 'Documents opened')}
+  ${tile(s.uploads, 'Photo uploads')}
+</div>
+${data.top.length ? `<section class="admin-check">
+  <h2 class="docs-title">Most opened documents</h2>
+  <ul class="check-list" role="list">${data.top.map((t) => `<li><span class="check-name">${e(t.detail)}</span><span class="check-when">${t.n}× on ${t.devices} device${t.devices === 1 ? '' : 's'} · last ${e(when.format(new Date(t.last)))}</span></li>`).join('')}</ul>
+</section>` : ''}
+<section class="admin-check">
+  <h2 class="docs-title">Everything, newest first</h2>
+  ${data.rows.length ? `<ul class="activity-list" role="list">${data.rows.map((r) => `<li class="activity activity--${e(r.event)}">
+    <span class="activity-when">${e(when.format(new Date(r.at)))}</span>
+    <span class="activity-what">${(EVENT_TEXT[r.event] || (() => e(r.event)))(r.detail || '')}</span>
+    <span class="activity-who">${e(names.get(r.device) || 'Unknown device')} · ${e(r.agent || '')}${r.place ? ` · ${e(r.place)}` : ''}</span>
+  </li>`).join('')}</ul>` : '<p class="admin-empty">Nothing yet. Activity appears here once someone signs in.</p>'}
+</section>
+${back}`);
 }

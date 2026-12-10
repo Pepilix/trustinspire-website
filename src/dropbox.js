@@ -4,12 +4,13 @@
 //
 // Setup: `node scripts/connect-dropbox.mjs <app key>` stores DROPBOX_REFRESH_TOKEN and
 // DROPBOX_APP_KEY as Cloudflare secrets (PKCE sign-in, so no app secret is needed). Scopes: account_info.read, files.metadata.read,
-// files.content.read, sharing.read.
+// files.content.read, sharing.read, and files.content.write for progress photo uploads (the only
+// thing the portal ever writes: new photos into the project's "Progress photos" folder).
 
 const LIST_TTL_MS = 60 * 1000;
 const MAX_LIST_PAGES = 20; // 2,000 entries a page
 
-let token = { value: null, expires: 0 };
+let token = { value: null, expires: 0, scope: '' };
 let pathRoot = { header: undefined, checkedAt: 0 };
 const listCache = new Map();
 
@@ -46,7 +47,7 @@ async function accessToken(env) {
   });
   if (!res.ok) throw new DropboxError('Dropbox sign-in failed', res.status, await res.text());
   const data = await res.json();
-  token = { value: data.access_token, expires: Date.now() + Math.max(60, (data.expires_in || 3600) - 300) * 1000 };
+  token = { value: data.access_token, expires: Date.now() + Math.max(60, (data.expires_in || 3600) - 300) * 1000, scope: data.scope || '' };
   return token.value;
 }
 
@@ -91,6 +92,13 @@ async function rpc(env, endpoint, args) {
     throw new DropboxError(`Dropbox ${endpoint} failed`, res.status, summary);
   }
   return res.json();
+}
+
+// Photo uploads need the write permission, granted when Dropbox was connected.
+export async function canUpload(env) {
+  if (!dropboxConfigured(env)) return false;
+  await accessToken(env);
+  return token.scope.split(' ').includes('files.content.write');
 }
 
 export async function accountName(env) {
@@ -167,8 +175,8 @@ export async function listFiles(env, folderId, { fresh = false } = {}) {
   return files;
 }
 
-// Streams one file, but only if it sits inside the project's folder.
-export async function openFile(env, folderId, fileId, range) {
+// The file's metadata, but only if it sits inside the project's folder.
+async function fileInFolder(env, folderId, fileId) {
   const [file, folder] = await Promise.all([
     rpc(env, 'files/get_metadata', { path: `id:${fileId}` }).catch((err) => {
       if (err instanceof DropboxError && err.status === 409) return null;
@@ -177,6 +185,13 @@ export async function openFile(env, folderId, fileId, range) {
     rpc(env, 'files/get_metadata', { path: folderId }),
   ]);
   if (!file || file['.tag'] !== 'file' || !file.path_lower.startsWith(`${folder.path_lower}/`)) return null;
+  return file;
+}
+
+// Streams one file, but only if it sits inside the project's folder.
+export async function openFile(env, folderId, fileId, range) {
+  const file = await fileInFolder(env, folderId, fileId);
+  if (!file) return null;
 
   const res = await fetch(`${apiBase(env).content}/2/files/download`, {
     method: 'POST',
@@ -187,4 +202,34 @@ export async function openFile(env, folderId, fileId, range) {
   });
   if (!res.ok && res.status !== 206) throw new DropboxError('Dropbox download failed', res.status, await res.text());
   return { file, res };
+}
+
+// A small JPEG preview of an image in the project's folder, for the photo gallery.
+export async function thumbnail(env, folderId, fileId) {
+  const file = await fileInFolder(env, folderId, fileId);
+  if (!file) return null;
+  const res = await fetch(`${apiBase(env).content}/2/files/get_thumbnail_v2`, {
+    method: 'POST',
+    headers: await headers(env, {
+      'Dropbox-API-Arg': asciiJson({ resource: { '.tag': 'path', path: `id:${fileId}` }, format: 'jpeg', size: 'w640h480', mode: 'bestfit' }),
+    }),
+  });
+  if (!res.ok) throw new DropboxError('Dropbox thumbnail failed', res.status, await res.text());
+  return res;
+}
+
+// Adds a new file under the project's folder (never overwrites: Dropbox renames on a clash).
+export async function uploadFile(env, folderId, relativePath, bytes) {
+  const folder = await rpc(env, 'files/get_metadata', { path: folderId });
+  const res = await fetch(`${apiBase(env).content}/2/files/upload`, {
+    method: 'POST',
+    headers: await headers(env, {
+      'Content-Type': 'application/octet-stream',
+      'Dropbox-API-Arg': asciiJson({ path: `${folder.path_display}/${relativePath}`, mode: 'add', autorename: true, mute: true }),
+    }),
+    body: bytes,
+  });
+  if (!res.ok) throw new DropboxError('Dropbox upload failed', res.status, await res.text());
+  listCache.delete(folderId);
+  return res.json();
 }

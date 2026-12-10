@@ -16,3 +16,4 @@ CNAME
 package.json
 package-lock.json
 scripts/
+migrations/

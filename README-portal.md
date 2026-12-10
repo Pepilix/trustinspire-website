@@ -26,6 +26,12 @@ From then on, the team just saves into the Dropbox folder as normal; the portal 
 
 **Project contacts.** Up to four per project (name and/or role, phone, email), shown on the project page with *Call* and *Email* buttons. Useful for the project manager, the office and an out-of-hours number.
 
+**Health and safety.** A top-level folder whose name includes *health*, *safety*, *H&S* or *RAMS* is pinned first, with a green marker. The **emergency card** (admin: site address, fire assembly point, first aider, site manager, nearest A&E, notes) sits above the documents with a *Call 999* button, tap-to-call numbers and directions to A&E. It is part of the page, so it is saved for offline use too.
+
+**Progress photos.** Tick *Let people add photos* on a project. The project page then shows an *Add progress photos* form (take or choose up to 10, an optional caption, the person's name). Photos are shrunk to 2400px on the phone, then saved into `Progress photos/` inside the project's Dropbox folder as e.g. `2026-12-10 1432 Kitchen - first fix (Sam).jpg`. Any top-level folder with *photo* in its name shows as a gallery (newest first, previews from Dropbox). Uploads need Dropbox write access: tick `files.content.write` in the Dropbox app's Permissions, then reconnect (below). Until then the form stays hidden and admin says Dropbox is read-only. The portal never overwrites or deletes anything in Dropbox.
+
+**Activity log.** *Activity* on each project in admin shows the last 30 days at a glance (opened, devices, documents opened, uploads), the most-opened documents, and every event: signed in, opened the project, opened a document, saved for offline, added photos, logged out. Everyone shares a password, so people appear as *Device 1, 2…* (a random id in a cookie) with the phone/browser type and rough location from Cloudflare. No IP addresses are stored; entries older than 12 months are deleted; deleting a project deletes its log. Stored in Cloudflare D1 (`portal-activity`, schema in `migrations/`).
+
 ## On the phone: home screen and offline
 
 - **Add to home screen.** Signed-in visitors get an install prompt (Android) or a "Share, then Add to Home Screen" tip (iPhone). The icon opens straight to that project, without browser bars. The per-project manifest (`/projects/<slug>/manifest.webmanifest`) is only served to someone signed in to that project.
@@ -38,7 +44,7 @@ From then on, the team just saves into the Dropbox folder as normal; the portal 
 ## Connecting Dropbox (once)
 
 1. Go to **dropbox.com/developers/apps → Create app**: *Scoped access*, *Full Dropbox*, name e.g. `Inspire Project Portal`. Use the Dropbox account (or Business team member) that can see the project folders.
-2. On the app's **Permissions** tab tick `files.metadata.read`, `files.content.read` and `sharing.read`, then **Submit**. Nothing with "write".
+2. On the app's **Permissions** tab tick `files.metadata.read`, `files.content.read`, `sharing.read` and (for progress photos) `files.content.write`, then **Submit**. Nothing else with "write".
 3. On the **Settings** tab copy the **App key** (not the secret; it isn't needed).
 4. From this repo folder run `node scripts/connect-dropbox.mjs <App key>`. Dropbox opens; click **Allow**, paste the code back into the terminal. The script stores the connection in Cloudflare as secrets (`DROPBOX_REFRESH_TOKEN`, `DROPBOX_APP_KEY`); it is never printed or saved in a file.
 5. Open `/projects/admin`: it should say **Dropbox connected**.
@@ -80,7 +86,8 @@ Then `npm install` once, `npm run dev`, and open http://localhost:8787/projects/
 | `src/lib.js` | Password hashing, session signing, KV records, the document list |
 | `src/views.js` | HTML for the login, project, and admin pages |
 | `src/access.js` | Verifies the Cloudflare Access token for admin |
-| `src/dropbox.js` | Read-only Dropbox connection: list a project's folder, stream its files |
+| `src/dropbox.js` | Dropbox connection: list a project's folder, stream files and previews, add progress photos |
+| `src/activity.js`, `migrations/` | Activity log (Cloudflare D1) |
 | `scripts/connect-dropbox.mjs` | One-off Dropbox sign-in that stores the connection in Cloudflare |
 | `assets/css/portal.css` | Portal styles (built on the site's `styles.css`) |
 | `assets/js/portal.js`, `portal-admin.js` | Show/hide password, document folders and search; photo resize, copy and QR code in admin |

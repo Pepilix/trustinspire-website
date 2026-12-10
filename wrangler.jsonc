@@ -18,6 +18,10 @@
     // Created with: npx wrangler kv namespace create PORTAL. The id is not a secret.
     { "binding": "PORTAL", "id": "6cb8635452c54f548626a2a9465b3fad" }
   ],
+  "d1_databases": [
+    // Activity log (see migrations/). Created with: npx wrangler d1 create portal-activity
+    { "binding": "DB", "database_name": "portal-activity", "database_id": "b558da59-3bdb-49b0-9bce-381086ae76d9" }
+  ],
   "vars": {
     // Cloudflare Access (Zero Trust) protecting /projects/admin.
     "ACCESS_TEAM_DOMAIN": "green-union-cfb6.cloudflareaccess.com",

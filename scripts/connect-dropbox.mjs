@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 
-const SCOPES = 'account_info.read files.metadata.read files.content.read sharing.read';
+const SCOPES = 'account_info.read files.metadata.read files.content.read files.content.write sharing.read';
 const appKey = (process.argv[2] || '').trim();
 if (!/^[a-z0-9]{10,20}$/i.test(appKey)) {
   console.error('Usage: node scripts/connect-dropbox.mjs <DROPBOX_APP_KEY>\n(the App key from your app\'s Settings page at dropbox.com/developers/apps)');
