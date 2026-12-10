@@ -95,10 +95,25 @@ async function rpc(env, endpoint, args) {
 }
 
 // Photo uploads need the write permission, granted when Dropbox was connected.
+// Renewed access tokens don't say which permissions they carry, so ask Dropbox: an empty upload
+// session needs the write permission but creates nothing (unused sessions simply expire).
+// A "yes" is remembered for an hour; a "no" for a minute, and a new connection starts afresh.
+let writeCheck = { ok: null, at: 0, conn: '' };
 export async function canUpload(env) {
   if (!dropboxConfigured(env)) return false;
   await accessToken(env);
-  return token.scope.split(' ').includes('files.content.write');
+  if (token.scope) return token.scope.split(' ').includes('files.content.write');
+  const conn = env.DROPBOX_REFRESH_TOKEN.slice(-12);
+  if (writeCheck.conn === conn && writeCheck.ok !== null && Date.now() - writeCheck.at < (writeCheck.ok ? 3600e3 : 60e3)) return writeCheck.ok;
+  const res = await fetch(`${apiBase(env).content}/2/files/upload_session/start`, {
+    method: 'POST',
+    headers: await headers(env, { 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': asciiJson({ close: true }) }),
+    body: new Uint8Array(0),
+  });
+  if (res.status >= 500 || res.status === 429) throw new DropboxError('Dropbox permission check failed', res.status, await res.text());
+  await res.body?.cancel();
+  writeCheck = { ok: res.ok, at: Date.now(), conn };
+  return writeCheck.ok;
 }
 
 export async function accountName(env) {
