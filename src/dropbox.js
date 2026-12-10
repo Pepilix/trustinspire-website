@@ -131,9 +131,9 @@ export async function resolveFolder(env, input) {
 const HIDDEN = /^(\.|~\$)|^(desktop\.ini|thumbs\.db|icon\r)$/i;
 
 // All files under the folder, including subfolders, with paths relative to it.
-export async function listFiles(env, folderId) {
+export async function listFiles(env, folderId, { fresh = false } = {}) {
   const cached = listCache.get(folderId);
-  if (cached && Date.now() - cached.at < LIST_TTL_MS) return cached.files;
+  if (!fresh && cached && Date.now() - cached.at < LIST_TTL_MS) return cached.files;
 
   const folder = await rpc(env, 'files/get_metadata', { path: folderId });
   const base = folder.path_lower;

@@ -22,7 +22,18 @@ Private, password-protected pages for individual client projects (e.g. 82 Cavend
 3. **New project** → name, location, a photo, and the **Dropbox folder** (paste its path, or a Dropbox link to the folder). The extra-links boxes are optional, for anything that lives elsewhere.
 4. Save. The next screen shows the **password once** and a **QR code** for the project's address. Copy the password, print the QR code for site. If the password is lost, use *Reset password* on the project (this signs out everyone using the old one).
 
-From then on, the team just saves into the Dropbox folder as normal; the portal shows new and updated files within a minute.
+From then on, the team just saves into the Dropbox folder as normal; the portal shows new and updated files within a minute. To check, open the project in admin: **What the portal can see** lists the newest files it finds in the folder, read fresh from Dropbox.
+
+**Project contacts.** Up to four per project (name and/or role, phone, email), shown on the project page with *Call* and *Email* buttons. Useful for the project manager, the office and an out-of-hours number.
+
+## On the phone: home screen and offline
+
+- **Add to home screen.** Signed-in visitors get an install prompt (Android) or a "Share, then Add to Home Screen" tip (iPhone). The icon opens straight to that project, without browser bars. The per-project manifest (`/projects/<slug>/manifest.webmanifest`) is only served to someone signed in to that project.
+- **Save for offline.** A button above the documents saves every file in the project to the device, so they open with no signal. Each time the page is opened with signal, new and changed files download and removed ones are deleted (file addresses carry a version, so a revised drawing replaces the old copy).
+  - Nothing is kept on a device unless someone taps *Save for offline*.
+  - Logging out deletes the saved copy. Resetting the password deletes it the next time that device opens the page with signal.
+  - The offline helper is `assets/js/portal-sw.js`, served as `/projects/sw.js`. It contains no project data.
+  - iPhones may clear offline data for sites that aren't added to the home screen and haven't been opened for a few weeks; adding it to the home screen avoids this.
 
 ## Connecting Dropbox (once)
 
@@ -72,7 +83,9 @@ Then `npm install` once, `npm run dev`, and open http://localhost:8787/projects/
 | `src/dropbox.js` | Read-only Dropbox connection: list a project's folder, stream its files |
 | `scripts/connect-dropbox.mjs` | One-off Dropbox sign-in that stores the connection in Cloudflare |
 | `assets/css/portal.css` | Portal styles (built on the site's `styles.css`) |
-| `assets/js/portal.js`, `portal-admin.js` | Show/hide password; photo resize, copy and QR code in admin |
+| `assets/js/portal.js`, `portal-admin.js` | Show/hide password, document folders and search; photo resize, copy and QR code in admin |
+| `assets/js/portal-app.js`, `portal-sw.js` | Add to home screen and Save for offline; the offline helper (served as `/projects/sw.js`) |
+| `assets/images/app-icon-*.png` | Home-screen icons |
 | `wrangler.jsonc`, `.assetsignore` | Cloudflare config; which files are never served |
 
 To change the list of document types, edit `DOCUMENTS` in `src/lib.js`.

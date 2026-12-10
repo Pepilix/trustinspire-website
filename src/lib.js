@@ -166,3 +166,32 @@ export function cleanUrl(value) {
     return null;
   }
 }
+
+// --- Contacts ---------------------------------------------------------------
+
+export const MAX_CONTACTS = 4;
+
+// Reads contact_<field>_<n> from the admin form. Returns { contacts } or { error }.
+export function readContacts(form) {
+  const contacts = [];
+  for (let i = 0; i < MAX_CONTACTS; i++) {
+    const get = (f) => String(form.get(`contact_${f}_${i}`) || '').trim();
+    const c = { name: get('name').slice(0, 80), role: get('role').slice(0, 80), phone: get('phone'), email: get('email') };
+    if (!c.name && !c.role && !c.phone && !c.email) continue;
+    const who = c.name || c.role || `Contact ${i + 1}`;
+    if (!c.name && !c.role) return { error: `Give ${who.toLowerCase()} a name or a role.` };
+    if (c.phone && (!/^\+?[0-9 ()-]{6,25}$/.test(c.phone) || c.phone.replace(/\D/g, '').length < 6)) {
+      return { error: `The phone number for ${who} doesn't look right. Use digits, spaces and an optional + only.` };
+    }
+    if (c.email && (c.email.length > 120 || !/^[^\s@<>"'()]+@[^\s@<>"'()]+\.[a-z]{2,}$/i.test(c.email))) {
+      return { error: `The email address for ${who} doesn't look right.` };
+    }
+    if (!c.phone && !c.email) return { error: `Add a phone number or email address for ${who}.` };
+    contacts.push(c);
+  }
+  return { contacts };
+}
+
+export function telHref(phone) {
+  return `tel:${phone.replace(/[^\d+]/g, '')}`;
+}

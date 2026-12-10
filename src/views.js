@@ -1,6 +1,6 @@
 // Server-rendered pages for the project portal. They reuse the main site's stylesheet,
 // fonts and logo, plus portal.css for the few portal-only components.
-import { escapeHtml as e, DOCUMENTS, SESSION_DAYS } from './lib.js';
+import { escapeHtml as e, DOCUMENTS, SESSION_DAYS, MAX_CONTACTS, telHref } from './lib.js';
 
 const FONTS = 'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=IBM+Plex+Mono:wght@400&family=Inter:wght@400;500;600&display=swap';
 
@@ -9,7 +9,7 @@ const INTEGRITY = {
   'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js': 'sha384-3zSEDfvllQohrq0PHL1fOXJuC/jSOO34H46t6UQfobFOmxE5BpjjaIJY5F2/bMnU',
 };
 
-function page({ title, body, bodyClass = '', scripts = [] }) {
+function page({ title, body, bodyClass = '', scripts = [], head = '' }) {
   return `<!doctype html>
 <html lang="en-GB">
 <head>
@@ -23,8 +23,8 @@ function page({ title, body, bodyClass = '', scripts = [] }) {
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="${FONTS}">
   <link rel="stylesheet" href="/assets/css/styles.css?v=6">
-  <link rel="stylesheet" href="/assets/css/portal.css?v=5">
-</head>
+  <link rel="stylesheet" href="/assets/css/portal.css?v=8">
+${head}</head>
 <body class="portal ${bodyClass}">
 ${body}
 ${scripts.map((src) => `<script src="${e(src)}"${INTEGRITY[src] ? ` integrity="${INTEGRITY[src]}" crossorigin="anonymous"` : ''} defer></script>`).join('\n')}
@@ -96,7 +96,7 @@ function fileRow(slug, f, now, { showFolder = false } = {}) {
   const isNew = now - modified.getTime() < NEW_DAYS * 864e5;
   const where = showFolder && f.folder ? `${f.folder} · ` : '';
   return `<li class="file" data-search="${e(`${f.folder} ${f.name}`.toLowerCase())}">
-          <a class="file-link" href="/projects/${e(slug)}/files/${e(f.id)}">
+          <a class="file-link" href="/projects/${e(slug)}/files/${e(f.id)}?v=${e(modified.getTime().toString(36))}" data-size="${e(f.size)}">
             <span class="file-type" aria-hidden="true">${e(ext)}</span>
             <span class="file-text">
               <span class="file-name">${e(title)}</span>
@@ -168,17 +168,60 @@ function fileBrowser(project, result) {
   </div>`;
 }
 
+function contactsSection(contacts) {
+  return `<section class="wrap project-docs project-contacts" id="contacts" aria-labelledby="contacts-title">
+    <h2 class="docs-title" id="contacts-title">Project contacts</h2>
+    <ul class="pc-list" role="list">
+      ${contacts.map((c) => `<li class="pc">
+        <div class="pc-text">
+          <p class="pc-name">${e(c.name || c.role)}</p>
+          ${c.name && c.role ? `<p class="pc-role">${e(c.role)}</p>` : ''}
+          ${c.phone ? `<p class="pc-detail">${e(c.phone)}</p>` : ''}
+        </div>
+        <div class="pc-actions">
+          ${c.phone ? `<a class="portal-btn portal-btn--primary pc-btn" href="${e(telHref(c.phone))}">Call<span class="visually-hidden"> ${e(c.name || c.role)}</span></a>` : ''}
+          ${c.email ? `<a class="portal-btn portal-btn--quiet pc-btn" href="mailto:${e(c.email)}">Email<span class="visually-hidden"> ${e(c.name || c.role)}</span></a>` : ''}
+        </div>
+      </li>`).join('\n      ')}
+    </ul>
+  </section>`;
+}
+
+// Filled in by portal-app.js: saving documents for use without signal.
+const offlineTools = `<div class="offline-tools" data-offline hidden>
+      <div class="offline-text">
+        <p class="offline-title" data-offline-title>Use without signal</p>
+        <p class="offline-status" data-offline-status role="status">Save the documents to this device so they open in plant rooms and basements.</p>
+        <progress class="offline-progress" data-offline-progress max="1" value="0" hidden></progress>
+      </div>
+      <div class="offline-actions">
+        <button class="portal-btn portal-btn--quiet" type="button" data-offline-save>Save for offline</button>
+        <button class="portal-btn portal-btn--text" type="button" data-offline-remove hidden>Remove</button>
+      </div>
+    </div>`;
+
 export function projectPage(project, files = null) {
   const docs = DOCUMENTS.filter(([key]) => project.links?.[key]);
+  const contacts = project.contacts || [];
+  const base = `/projects/${e(project.slug)}`;
   const photo = project.hasPhoto
-    ? `<img src="/projects/${e(project.slug)}/photo?v=${e(project.photoVersion || 1)}" alt="" width="1600" height="1000">`
+    ? `<img src="${base}/photo?v=${e(project.photoVersion || 1)}" alt="" width="1600" height="1000">`
     : '';
+  const canSave = Boolean(files?.files?.length);
   return page({
     title: `${project.name} | Inspire Project Portal`,
     bodyClass: 'portal--project',
-    scripts: ['/assets/js/portal.js?v=4'],
-    body: `${header(`<form method="post" action="/projects/${e(project.slug)}/logout"><button class="portal-headlink" type="submit">Log out</button></form>`)}
-<main id="main">
+    scripts: ['/assets/js/portal.js?v=4', '/assets/js/portal-app.js?v=1'],
+    head: `  <link rel="manifest" href="${base}/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="apple-touch-icon" href="/assets/images/app-icon-180.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="${e(project.name.length > 24 ? 'Inspire project' : project.name)}">
+`,
+    body: `${header(`<form method="post" action="${base}/logout"><button class="portal-headlink" type="submit">Log out</button></form>`)}
+<p class="offline-banner" data-offline-banner hidden role="status">You're offline. Documents saved on this device still open.</p>
+<main id="main" data-project="${e(project.slug)}">
   <section class="project-hero${project.hasPhoto ? '' : ' project-hero--plain'}">
     <div class="project-hero-media">${photo}</div>
     <div class="wrap project-hero-text">
@@ -186,13 +229,28 @@ export function projectPage(project, files = null) {
       <p class="portal-kicker">Project portal</p>
       <h1 class="portal-title">${e(project.name)}</h1>
       ${project.location ? `<p class="project-location">${e(project.location)}</p>` : ''}
+      ${contacts.length ? `<p class="project-jump"><a class="text-link" href="#contacts">Project contacts <span class="rule-arrow" aria-hidden="true"></span></a></p>` : ''}
     </div>
   </section>
 
+  <div class="wrap install-tip" data-install hidden>
+    <div class="install-text">
+      <p class="install-title">Add ${e(project.name)} to your home screen</p>
+      <p class="install-how" data-install-how>Open it like an app, straight to this project.</p>
+    </div>
+    <div class="install-actions">
+      <button class="portal-btn portal-btn--primary" type="button" data-install-go hidden>Add to home screen</button>
+      <button class="portal-btn portal-btn--text" type="button" data-install-close>Not now</button>
+    </div>
+  </div>
+
   ${files ? `<section class="wrap project-docs" aria-labelledby="docs-title">
     <h2 class="docs-title" id="docs-title">Project documents</h2>
+    ${canSave ? offlineTools : ''}
     ${fileBrowser(project, files)}
   </section>` : ''}
+
+  ${contacts.length ? contactsSection(contacts) : ''}
 
   ${files && !docs.length ? '' : `<section class="wrap project-docs" aria-labelledby="links-title">
     <h2 class="docs-title" id="links-title">${files ? 'Links' : 'Project documents'}</h2>
@@ -209,8 +267,8 @@ export function projectPage(project, files = null) {
 
   <section class="wrap project-foot">
     ${visitButton}
-    <p class="session-note">This device stays signed in to ${e(project.name)} for ${SESSION_DAYS} days, or until you log out.</p>
-    <form method="post" action="/projects/${e(project.slug)}/logout"><button class="portal-btn portal-btn--quiet" type="submit">Log out</button></form>
+    <p class="session-note">This device stays signed in to ${e(project.name)} for ${SESSION_DAYS} days, or until you log out. Logging out also removes any documents saved for offline use.</p>
+    <form method="post" action="${base}/logout"><button class="portal-btn portal-btn--quiet" type="submit">Log out</button></form>
   </section>
 </main>`,
   });
@@ -259,7 +317,39 @@ function linkFields(project = {}) {
     </div>`).join('\n');
 }
 
-export function adminForm({ project = null, values = null, error = '' } = {}) {
+function contactFields(contacts = []) {
+  const rows = [];
+  for (let i = 0; i < MAX_CONTACTS; i++) {
+    const c = contacts[i] || {};
+    const f = (name, label, attrs) => `<div class="field">
+        <label for="contact-${name}-${i}">${label}</label>
+        <input id="contact-${name}-${i}" name="contact_${name}_${i}" value="${e(c[name] || '')}" ${attrs}>
+      </div>`;
+    rows.push(`<div class="contact-fields">
+      ${f('name', 'Name', 'maxlength="80" autocomplete="off"')}
+      ${f('role', 'Role', 'maxlength="80" autocomplete="off" placeholder="Project manager"')}
+      ${f('phone', 'Phone', 'type="tel" maxlength="25" autocomplete="off" placeholder="07700 900123"')}
+      ${f('email', 'Email', 'type="email" maxlength="120" autocomplete="off"')}
+    </div>`);
+  }
+  return rows.join('\n    ');
+}
+
+// What the portal currently sees in the project's Dropbox folder, newest first.
+function folderCheck(files) {
+  if (!files) return '';
+  if (files.error) return `<section class="admin-check"><h2 class="docs-title">What the portal can see</h2><p class="form-error">Dropbox couldn't be reached just now. Refresh to try again.</p></section>`;
+  const newest = [...files.files].sort((a, b) => b.modified.localeCompare(a.modified)).slice(0, 8);
+  const when = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+  return `<section class="admin-check">
+  <h2 class="docs-title">What the portal can see</h2>
+  <p>${files.files.length} document${files.files.length === 1 ? '' : 's'} in the folder right now${newest.length ? '. Most recently added or changed:' : '.'}</p>
+  ${newest.length ? `<ul class="check-list" role="list">${newest.map((f) => `<li><span class="check-name">${e(f.folder ? `${f.folder} / ` : '')}${e(f.name)}</span><span class="check-when">${e(when.format(new Date(f.modified)))}</span></li>`).join('')}</ul>` : ''}
+  <p class="field-note">Missing a file? Check it's inside the folder above (not the main project folder) and that Dropbox has finished syncing it. Hidden and temporary files (starting with . or ~$) are left out.</p>
+</section>`;
+}
+
+export function adminForm({ project = null, values = null, error = '', files = null } = {}) {
   const isNew = !project;
   const p = project || values || {};
   const action = isNew ? '/projects/admin/new' : `/projects/admin/${e(p.slug)}`;
@@ -289,11 +379,16 @@ ${error ? `<p class="form-error" role="alert">${e(error)}</p>` : ''}
     <p class="field-note">Paste the folder's path or a Dropbox link to it. Use a folder made for the portal, and keep anything internal (pricing, correspondence) outside it. Subfolders become headings.</p>
   </div>
   <fieldset class="field-group">
+    <legend>Project contacts <span class="field-hint">optional; shown on the project page with Call and Email buttons</span></legend>
+    ${contactFields(p.contacts)}
+  </fieldset>
+  <fieldset class="field-group">
     <legend>Extra links <span class="field-hint">optional; leave any blank to hide that button</span></legend>
     ${linkFields(p)}
   </fieldset>
   <button class="portal-btn portal-btn--primary" type="submit">${isNew ? 'Create project and password' : 'Save changes'}</button>
 </form>
+${folderCheck(files)}
 ${isNew ? '' : `<section class="admin-danger">
   <h2 class="docs-title">Password</h2>
   <p>Resetting creates a new password and signs out everyone using the old one.</p>

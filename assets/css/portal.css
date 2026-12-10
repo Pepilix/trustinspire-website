@@ -378,3 +378,89 @@
   .project-foot .portal-btn--primary { width: auto; }
   .project-foot form { grid-column: 1; }
 }
+
+/* Text button, for secondary actions beside a main one */
+.portal-btn--text { background: transparent; color: var(--on-dark-2); padding-inline: 12px; text-decoration: underline; text-underline-offset: 4px; }
+.portal-btn--text:hover { color: var(--on-dark); }
+.portal-btn--quiet:disabled { opacity: .6; cursor: progress; }
+
+.project-jump { margin-top: 6px; }
+
+/* Add to home screen */
+.install-tip {
+  display: grid; gap: 14px;
+  margin-top: 24px;
+  padding-block: 18px;
+  border-block: 1px solid var(--line-dark);
+}
+.install-tip[hidden] { display: none; }
+.install-title { font-family: var(--serif); font-size: 1.375rem; font-weight: 500; line-height: 1.15; }
+.install-how { font-size: .9375rem; color: var(--on-dark-2); }
+.install-how strong { color: var(--on-dark); font-weight: 500; }
+.install-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.share-icon { display: inline-block; width: 1.1em; height: 1.1em; vertical-align: -.15em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Save for offline */
+.offline-tools {
+  display: grid; gap: 14px;
+  margin-bottom: 28px;
+  padding: 18px 20px;
+  border: 1px solid var(--line-dark);
+  background: rgba(241, 238, 232, .03);
+}
+.offline-tools[hidden] { display: none; }
+.offline-text { display: grid; gap: 4px; }
+.offline-title { font-weight: 500; }
+.offline-status { font-size: .875rem; color: var(--on-dark-2); max-width: 44em; }
+.offline-progress { width: 100%; max-width: 360px; height: 4px; margin-top: 8px; appearance: none; border: 0; background: var(--line-dark); }
+.offline-progress::-webkit-progress-bar { background: var(--line-dark); }
+.offline-progress::-webkit-progress-value { background: var(--brass); }
+.offline-progress::-moz-progress-bar { background: var(--brass); }
+.offline-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.offline-actions .portal-btn { min-height: 46px; }
+
+.file.is-saved .file-meta::after { content: " · Saved"; color: var(--brass); }
+.is-offline .file:not(.is-saved) .file-link { opacity: .45; }
+.offline-banner {
+  position: sticky; top: 0; z-index: 30;
+  padding: 10px var(--gutter);
+  font-size: .875rem; text-align: center;
+  color: var(--ink); background: var(--brass);
+}
+.offline-banner[hidden] { display: none; }
+
+/* Project contacts */
+.pc-list { border-top: 1px solid var(--line-dark); }
+.pc {
+  display: grid; gap: 14px;
+  padding-block: 18px;
+  border-bottom: 1px solid var(--line-dark);
+}
+.pc-text { display: grid; gap: 2px; }
+.pc-name { font-family: var(--serif); font-size: 1.5rem; font-weight: 500; line-height: 1.15; }
+.pc-role { font-size: .875rem; color: var(--brass); }
+.pc-detail { font-family: var(--mono); font-size: .8125rem; color: var(--on-dark-2); }
+.pc-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pc-btn { min-height: 48px; }
+.pc-actions .pc-btn:only-child { grid-column: 1 / -1; }
+
+/* Admin: contacts and folder check */
+.contact-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-bottom: 16px; border-bottom: 1px dashed var(--line-dark); }
+.contact-fields:last-child { border-bottom: 0; }
+.admin-check { display: grid; gap: 12px; padding-top: 28px; border-top: 1px solid var(--line-dark); color: var(--on-dark-2); }
+.admin-check .docs-title { margin: 0; }
+.check-list { border-top: 1px solid var(--line-dark); }
+.check-list li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line-dark); font-size: .875rem; }
+.check-name { color: var(--on-dark); overflow-wrap: anywhere; }
+.check-when { font-family: var(--mono); font-size: .75rem; white-space: nowrap; }
+
+@media (min-width: 720px) {
+  .install-tip, .offline-tools { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 32px; }
+  .pc-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; }
+  .pc { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .pc-actions { display: flex; }
+  .contact-fields { grid-template-columns: repeat(4, 1fr); }
+}
+
+/* Anything the scripts hide stays hidden, whatever its display style. */
+.portal [hidden] { display: none !important; }

@@ -3,7 +3,7 @@
 import {
   normalisePassword, generatePassword, hashPassword, verifyPassword, passwordIndex,
   signSession, readSession, sessionCookie, getProject, putProject, slugify, cleanUrl,
-  DOCUMENTS, SLUG_RE,
+  DOCUMENTS, SLUG_RE, readContacts,
 } from './lib.js';
 import { isAdmin } from './access.js';
 import { dropboxConfigured, listFiles, openFile, resolveFolder, accountName, DropboxError } from './dropbox.js';
@@ -51,6 +51,11 @@ export default {
     // Project files come from Dropbox: never let one run as a page on this site.
     // PDFs keep the browser's built-in viewer; everything else is sandboxed.
     const fileKind = headers.get('X-Portal-File');
+    // The offline helper may fetch Google Fonts to keep them for use without signal.
+    if (headers.get('X-Portal-SW')) {
+      headers.delete('X-Portal-SW');
+      headers.set('Content-Security-Policy', "default-src 'self'; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com");
+    }
     if (fileKind) {
       headers.delete('X-Portal-File');
       headers.set('Content-Security-Policy', fileKind === 'pdf'
@@ -87,6 +92,7 @@ async function portal(request, env, url, path) {
   }
   if (parts[0] === 'login' && parts.length === 1 && method === 'POST') return login(request, env);
   if (parts[0] === 'admin') return admin(request, env, url, parts.slice(1));
+  if (parts[0] === 'sw.js' && parts.length === 1 && method === 'GET') return serviceWorker(request, env, url);
 
   const slug = parts[0];
   const isFile = parts[1] === 'files' && parts.length === 3;
@@ -97,7 +103,14 @@ async function portal(request, env, url, path) {
   if (parts.length === 1 && (method === 'GET' || method === 'HEAD')) {
     // Signed out, wrong project or no such project: the same login page, so addresses reveal nothing.
     if (!signedIn) return html(loginPage());
-    return html(projectPage(project, await projectFiles(env, project)));
+    // The marker tells the offline helper this is a project page worth keeping, not the login page.
+    return html(projectPage(project, await projectFiles(env, project)), 200, { 'X-Portal-Page': 'project' });
+  }
+  if (parts[1] === 'manifest.webmanifest' && parts.length === 2 && method === 'GET') {
+    if (!signedIn) return new Response('Not found', { status: 404 });
+    return new Response(JSON.stringify(manifest(project)), {
+      headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'private, no-cache' },
+    });
   }
   if (isFile && (method === 'GET' || method === 'HEAD')) {
     if (!signedIn || !project.dropbox) return new Response('Not found', { status: 404 });
@@ -117,13 +130,43 @@ async function portal(request, env, url, path) {
   return html(loginPage(), 404);
 }
 
+// "Add to home screen": the installed app opens straight to this project.
+function manifest(project) {
+  const start = `/projects/${project.slug}`;
+  return {
+    id: start,
+    name: `${project.name} · Inspire`,
+    short_name: project.name.length > 24 ? 'Inspire project' : project.name,
+    description: 'Project documents from Inspire',
+    start_url: start,
+    scope: start,
+    display: 'standalone',
+    background_color: '#16171a',
+    theme_color: '#231f20',
+    icons: [
+      { src: '/assets/images/app-icon-192.png', sizes: '192x192', type: 'image/png' },
+      { src: '/assets/images/app-icon-512.png', sizes: '512x512', type: 'image/png' },
+      { src: '/assets/images/app-icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+  };
+}
+
+// The offline helper is kept in /assets but must be served from /projects to look after project pages.
+async function serviceWorker(request, env, url) {
+  const res = await env.ASSETS.fetch(new Request(new URL('/assets/js/portal-sw.js', url)));
+  if (!res.ok) return new Response('Not found', { status: 404 });
+  return new Response(res.body, {
+    headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Portal-SW': '1' },
+  });
+}
+
 // --- Project files (Dropbox) -------------------------------------------------
 
 // { files } when the folder was read, { error } when Dropbox couldn't be reached, null when not set up.
-async function projectFiles(env, project) {
+async function projectFiles(env, project, { fresh = false } = {}) {
   if (!project.dropbox || !dropboxConfigured(env)) return null;
   try {
-    return { files: await listFiles(env, project.dropbox.id) };
+    return { files: await listFiles(env, project.dropbox.id, { fresh }) };
   } catch (err) {
     console.error('Dropbox list failed', err.status, err.summary || err);
     return { error: true };
@@ -222,7 +265,8 @@ async function admin(request, env, url, parts) {
   if (parts.length === 1 && SLUG_RE.test(parts[0])) {
     const project = await getProject(env, parts[0]);
     if (!project) return redirect('/projects/admin');
-    if (method === 'GET') return html(adminForm({ project }));
+    // A fresh look at the folder, so staff can check a new drawing has reached the portal.
+    if (method === 'GET') return html(adminForm({ project, files: await projectFiles(env, project, { fresh: true }) }));
     if (method === 'POST') {
       const form = await request.formData();
       const action = form.get('action');
@@ -248,6 +292,10 @@ async function applyForm(env, project, form) {
     if (clean) links[key] = clean;
   }
   project.links = links;
+
+  const { contacts, error: contactError } = readContacts(form);
+  if (contactError) return contactError;
+  project.contacts = contacts;
 
   const folderInput = String(form.get('dropbox_folder') || '').trim();
   if (!folderInput) {
@@ -300,6 +348,7 @@ async function createProject(request, env, url) {
     location: String(form.get('location') || ''),
     dropbox: form.get('dropbox_folder') ? { path: String(form.get('dropbox_folder')) } : null,
     links: Object.fromEntries(DOCUMENTS.map(([k]) => [k, String(form.get(`link_${k}`) || '')])),
+    contacts: contactValues(form),
   };
 
   if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) {
@@ -320,9 +369,15 @@ async function createProject(request, env, url) {
   return html(adminPassword(project, password, url.origin), 201);
 }
 
+// What was typed into the contact rows, to refill the form after an error.
+function contactValues(form) {
+  return [0, 1, 2, 3].map((i) => Object.fromEntries(['name', 'role', 'phone', 'email']
+    .map((f) => [f, String(form.get(`contact_${f}_${i}`) || '')])));
+}
+
 async function saveProject(env, project, form) {
   const error = await applyForm(env, project, form);
-  if (error) return html(adminForm({ project, error }), 400);
+  if (error) return html(adminForm({ project: { ...project, contacts: contactValues(form) }, error }), 400);
   await putProject(env, project);
   return redirect(`/projects/admin/${project.slug}`);
 }
