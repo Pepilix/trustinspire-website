@@ -1,4 +1,4 @@
-// Connects the project portal to Dropbox (read-only). Run once, from the repo folder:
+// Connects the project portal to Dropbox (read, plus adding progress photos). Run once, from the repo folder:
 //   node scripts/connect-dropbox.mjs <DROPBOX_APP_KEY>
 // It opens Dropbox in your browser, you click Allow and paste back the code it shows, and the
 // resulting refresh token goes straight into Cloudflare as the DROPBOX_REFRESH_TOKEN secret.
@@ -27,7 +27,7 @@ const authUrl = `https://www.dropbox.com/oauth2/authorize?${new URLSearchParams(
 })}`;
 
 console.log('\n1. Dropbox is opening in your browser. Sign in with the account that holds the project folders,');
-console.log('   check it asks for read-only access, and click Allow.');
+console.log('   check the access it lists (view files, and add new ones for progress photos), and click Allow.');
 console.log(`   (If it doesn't open, copy this address into your browser:\n   ${authUrl} )\n`);
 if (process.platform === 'win32') spawn('cmd', ['/c', 'start', '', authUrl.replace(/&/g, '^&')], { stdio: 'ignore' });
 else spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [authUrl], { stdio: 'ignore' });
